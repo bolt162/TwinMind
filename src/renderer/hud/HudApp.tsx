@@ -27,7 +27,7 @@ type TranscriptionUiState =
   | { kind: 'failed'; sessionId: string }
   | { kind: 'dictation_limit_reached'; sessionId: string };
 
-const BAR_COUNT = 20;
+const BAR_COUNT = 10;
 const DECAY = 0.86;
 const PILL_HEIGHT_EXPANDED = 32;
 // Idle pill matches the processing pill's outer shape (56 × 32) so the
@@ -679,7 +679,7 @@ export function HudApp() {
         {visual === 'recording' && (
           <>
             <span
-              className="h-2 w-2 shrink-0 rounded-[1px] bg-red-500"
+              className="h-2 w-2 shrink-0 rounded-[1px] bg-white"
               aria-hidden
             />
             <Waveform bars={barsRef.current} />
@@ -765,7 +765,7 @@ export function HudApp() {
  * "Capture notes" — the start-only entry point for meeting mode. Renders
  * only while no session is active; clicking it starts a meeting, after
  * which the main pill takes over as the recording HUD (waveform + timer +
- * red stop square) and stops the meeting on click.
+ * white stop square) and stops the meeting on click.
  */
 function MeetingButton({
   visible,
@@ -926,7 +926,10 @@ function pillWidth(v: PillVisual): number {
     case 'busy':
       return 80;
     case 'recording':
-      return 148;
+      // ≈3/4 of the previous 148px. Pairs with the halved waveform
+      // (BAR_COUNT 20 → 10); the timer stays unclipped because the waveform
+      // is flex-1 and yields width to the shrink-0 timer first.
+      return 112;
     case 'processing':
       return 56;
     case 'failed':
