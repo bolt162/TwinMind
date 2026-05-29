@@ -34,6 +34,13 @@ const CARD_HEIGHT = 104;
 // screen edge. Matches the inset macOS uses for its own notifications.
 const MARGIN = 16;
 
+// Relative offset above 'screen-saver' (NSScreenSaverWindowLevel = 1000). Apps
+// like Zoom park always-on-top banners at exactly 1000; +1 is enough to win
+// deterministically, but a small margin guards against an app that itself used
+// a tiny offset. Still ~2 billion below the OS's reserved system levels, so
+// real macOS notifications/alerts remain above us.
+const ALWAYS_ON_TOP_OFFSET = 2;
+
 export class NotificationWindow {
   private readonly win: BrowserWindow;
 
@@ -72,8 +79,14 @@ export class NotificationWindow {
       visibleOnFullScreen: true,
       skipTransformProcessType: true,
     });
-    // Sit above the Dock + other apps' pop-up menus, same level as the HUD.
-    this.win.setAlwaysOnTop(true, 'pop-up-menu');
+    // Sit above other apps' top-right overlays — notably Zoom's "take note"
+    // banner. Zoom's banner is its own window at NSScreenSaverWindowLevel
+    // (1000), so plain 'screen-saver' only *ties* it and loses the order (Zoom
+    // raises its banner front afterward). A strictly-higher level wins
+    // deterministically regardless of ordering: 'screen-saver' + a relative
+    // offset. The offset stays well below the OS's own reserved top levels, so
+    // genuine system alerts/notifications still appear above us.
+    this.win.setAlwaysOnTop(true, 'screen-saver', ALWAYS_ON_TOP_OFFSET);
 
     if (devUrl) {
       void this.win.loadURL(devUrl);
@@ -95,6 +108,10 @@ export class NotificationWindow {
   show(): void {
     if (this.win.isDestroyed()) return;
     this.placeTopRight();
+    // Re-assert the level on every reveal — cheap insurance in case anything
+    // reset it, and it re-orders us front at the high level when the toast
+    // appears (e.g. after Zoom's banner already claimed the corner).
+    this.win.setAlwaysOnTop(true, 'screen-saver', ALWAYS_ON_TOP_OFFSET);
     if (!this.win.isVisible()) this.win.show();
   }
 
