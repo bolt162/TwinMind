@@ -2086,12 +2086,23 @@ app.whenReady().then(async () => {
     logger: shell.logger,
     analytics: shell.analytics,
     appVersion: shell.appVersion,
+    // Block quitAndInstall while audio is being captured AND while the just-
+    // stopped session is still transcribing/uploading (the HUD "processing"
+    // pill). Restarting mid-capture orphans the in-flight chunk; restarting
+    // mid-processing is crash-safe but would skip dictation auto-paste. Both
+    // are gated so the install matches the UI's disabled "Update" button.
     isRecording: () => {
       const s = composed?.orchestrator.state;
-      return s === 'recording' || s === 'starting' || s === 'stopping';
+      if (s === 'recording' || s === 'starting' || s === 'stopping') return true;
+      return composedBindings?.transcriptionUx.isBlockingNewRecording() ?? false;
     },
   });
   updateService.onStateChange(() => broadcastUpdateState());
+  // Start update checks immediately, independent of auth — an available
+  // update is surfaced on the sign-in / onboarding screens too. The scheduler
+  // is idempotent and runs an immediate check (no 60s startup delay), then
+  // every 4h. Disabled automatically in dev / non-darwin.
+  updateService.startScheduler();
 
   // If a twinmind:// link was clicked before the shell finished initializing
   // (cold-launch via deep link), drain it now so the in-flight signIn picks
@@ -2123,21 +2134,17 @@ app.whenReady().then(async () => {
         message: err instanceof Error ? err.message : String(err),
       });
     }
-    // Spec §6: update checks only run for authenticated users. Start the
-    // scheduler when a user signs in; stop it on sign-out so we don't poll
-    // the endpoint unauthenticated. Both calls are idempotent.
+    // Update checks run regardless of auth (scheduler started once at boot),
+    // so there's nothing to start/stop here on a sign-in/sign-out transition.
     if (userId !== null) {
-      updateService?.startScheduler();
       // Tag every subsequent analytics event with this user_id. Pre-sign-in
       // events still flow with device_id only; the first post-identify event
       // lets Amplitude stitch anonymous activity into the user's profile.
       shell!.analytics.identify(userId);
-    } else {
-      updateService?.stopScheduler();
-      // Note: we do NOT clear the cached user_id on sign-out (no clear API
-      // on IAnalyticsClient). Events between sign-out and re-sign-in keep
-      // the previous user_id; misattribution risk is small for most users.
     }
+    // Note: we do NOT clear the cached user_id on sign-out (no clear API
+    // on IAnalyticsClient). Events between sign-out and re-sign-in keep the
+    // previous user_id; misattribution risk is small for most users.
     broadcastAuthState();
   });
 
@@ -2159,9 +2166,6 @@ app.whenReady().then(async () => {
         message: err instanceof Error ? err.message : String(err),
       });
     }
-    // Same gate as the auth-change listener: start the update scheduler now
-    // for the rehydrated session. onAuthChange doesn't fire on rehydrate.
-    updateService.startScheduler();
   }
 
   // 7. Create the HUD + main window + tray. HUD honors `onboardingComplete`.

@@ -9,6 +9,7 @@
 import { useEffect, useState } from 'react';
 import { Mic, Radio, Accessibility as AccessibilityIcon, Bell } from 'lucide-react';
 import { useSettings } from '../hooks/useSettings';
+import { useUpdateState, type InstallBlockReason } from '../hooks/useUpdateState';
 import { cn } from './cn';
 import { HotkeyCaptureField } from './HotkeyCaptureField';
 import { DictationPromptField } from './DictationPromptField';
@@ -138,36 +139,12 @@ export function SettingsPage() {
  * failed — will retry" so support / power users can find it.
  */
 function UpdatesCard() {
-  type State = Awaited<ReturnType<typeof window.electronAPI.update.getState>>;
-  const [state, setState] = useState<State | null>(null);
+  // Shared with the floating "Update" button — `installBlocked` is true while
+  // a recording is capturing OR the just-stopped session is still
+  // transcribing/uploading, so the install action stays disabled until the
+  // HUD pill is fully idle. Main enforces the same gate as a backstop.
+  const { state, installBlocked, blockReason } = useUpdateState();
   const [busy, setBusy] = useState(false);
-  // Mirrors the Home banner: when the orchestrator is mid-capture the
-  // install button is disabled. We subscribe to RECORDING_STATE here even
-  // though the card only acts on the boolean — main also enforces the same
-  // gate, but the local copy is what keeps the button visually correct
-  // without a round-trip on every render.
-  const [recordingActive, setRecordingActive] = useState(false);
-
-  useEffect(() => {
-    let alive = true;
-    window.electronAPI.update.getState().then((s) => {
-      if (alive) setState(s);
-    });
-    const offUpdate = window.electronAPI.on.updateStateChanged((s) => {
-      if (alive) setState(s);
-    });
-    const offRec = window.electronAPI.on.recordingStateChanged((e) => {
-      if (!alive) return;
-      setRecordingActive(
-        e.state === 'recording' || e.state === 'starting' || e.state === 'stopping',
-      );
-    });
-    return () => {
-      alive = false;
-      offUpdate();
-      offRec();
-    };
-  }, []);
 
   const onCheck = async () => {
     setBusy(true);
@@ -186,14 +163,10 @@ function UpdatesCard() {
   const onInstall = async () => {
     setBusy(true);
     try {
-      const r = await window.electronAPI.update.quitAndInstall();
-      // If main refuses with recording_active (race against the renderer's
-      // local recording flag), flip the flag locally so the disabled-button
-      // copy shows up immediately. The recording-state listener will set it
-      // for real within a few ms anyway.
-      if (!r.ok && r.error === 'recording_active') {
-        setRecordingActive(true);
-      }
+      // If main refuses (recording_active / not_ready) the process stays put;
+      // `installBlocked` reflects the live recording/processing state via the
+      // hook, so the disabled copy is already correct.
+      await window.electronAPI.update.quitAndInstall();
     } finally {
       setBusy(false);
     }
@@ -206,23 +179,27 @@ function UpdatesCard() {
   const isReady = state.phase === 'ready';
   const checkDisabled =
     state.disabled || busy || state.phase === 'checking' || state.phase === 'downloading';
+  const installTitle =
+    blockReason === 'recording'
+      ? 'Stop your recording, then click to install.'
+      : blockReason === 'processing'
+        ? 'Wait for transcription to finish, then click to install.'
+        : undefined;
 
   return (
     <div className="space-y-3">
       <div className="flex items-baseline justify-between">
         <div>
           <p className="text-sm text-zinc-200">TwinMind {state.currentVersion}</p>
-          <UpdateStatusLine state={state} recordingActive={recordingActive} />
+          <UpdateStatusLine state={state} blockReason={blockReason} />
         </div>
         {isReady ? (
           <button
             type="button"
             onClick={() => void onInstall()}
-            disabled={busy || recordingActive}
+            disabled={busy || installBlocked}
             className="rounded-md bg-emerald-600 px-3 py-1 text-xs font-medium text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-40"
-            title={
-              recordingActive ? 'Stop your recording, then click to install.' : undefined
-            }
+            title={installTitle}
           >
             {busy ? 'Restarting…' : 'Restart & Update'}
           </button>
@@ -252,10 +229,10 @@ function UpdatesCard() {
 
 function UpdateStatusLine({
   state,
-  recordingActive,
+  blockReason,
 }: {
   state: Awaited<ReturnType<typeof window.electronAPI.update.getState>>;
-  recordingActive: boolean;
+  blockReason: InstallBlockReason;
 }) {
   // Disabled wins over phase — when disabled, phase is always 'idle' anyway,
   // but the explanatory line is the useful signal for the user.
@@ -287,17 +264,18 @@ function UpdateStatusLine({
     case 'ready':
       return (
         <p className="text-xs text-emerald-400">
-          {recordingActive
+          {blockReason === 'recording'
             ? `${state.version} is ready — finish your recording first.`
-            : `${state.version} is ready to install.`}
+            : blockReason === 'processing'
+              ? `${state.version} is ready — wait for transcription to finish.`
+              : `${state.version} is ready to install.`}
         </p>
       );
     case 'error':
-      return (
-        <p className="text-xs text-zinc-500">
-          Last check failed — will retry automatically.
-        </p>
-      );
+      // Check failures (404, network, etc.) are never surfaced to the user.
+      // Show the benign "latest version" line; the failure is logged main-side
+      // and the scheduler retries automatically.
+      return <p className="text-xs text-zinc-400">You're on the latest version.</p>;
   }
 }
 

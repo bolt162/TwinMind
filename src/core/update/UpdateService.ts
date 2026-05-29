@@ -4,12 +4,13 @@
  * Machine-scoped (lives on Shell). Wraps the `autoUpdater` singleton from
  * `electron-updater` and exposes a small surface:
  *
- *   startScheduler()  — kick off the initial check after a short delay and
- *                       schedule a recurring check every 4 hours. Idempotent.
- *                       main.ts calls this when a user signs in.
- *   stopScheduler()   — pause the periodic checks. main.ts calls this on
- *                       sign-out so unauthenticated clients don't hit the
- *                       update endpoint. In-flight checks are not cancelled.
+ *   startScheduler()  — run an immediate check, then schedule a recurring
+ *                       check every 4 hours. Idempotent. main.ts calls this
+ *                       once at boot, independent of auth — updates are
+ *                       surfaced whether or not a user is signed in.
+ *   stopScheduler()   — pause the periodic checks. Retained for shutdown;
+ *                       no longer wired to sign-out (checks run regardless of
+ *                       auth). In-flight checks are not cancelled.
  *   checkNow()        — manual user-triggered check from Settings → Updates.
  *   quitAndInstall()  — restart and apply the downloaded update. Refuses with
  *                       `recording_active` while audio is being captured —
@@ -58,10 +59,6 @@ export interface UpdateServiceDeps {
    */
   readonly isRecording: () => boolean;
 }
-
-/** Initial check delay after `startScheduler()` is called. Spec §6 says
- *  30-60 s; we pick 60 s to clear startup recovery / first DB open. */
-const INITIAL_CHECK_DELAY_MS = 60_000;
 
 /** Recurring check interval. Spec §6 says every 4 hours. */
 const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
@@ -121,7 +118,6 @@ function makeUpdaterLogger(logger: Logger): {
 export class UpdateService {
   private state: UpdateStateChanged;
   private readonly listeners = new Set<Listener>();
-  private initialTimer: NodeJS.Timeout | null = null;
   private intervalTimer: NodeJS.Timeout | null = null;
   private schedulerRunning = false;
   private readonly disabled: boolean;
@@ -158,40 +154,35 @@ export class UpdateService {
   }
 
   /**
-   * Start periodic checks. Called by main.ts when the auth provider reports
-   * a signed-in user. Idempotent: a second call while running is a no-op so
-   * a flurry of auth transitions (rare) doesn't pile up timers.
+   * Start periodic checks. Called once at boot by main.ts, independent of
+   * auth — an available update is surfaced whether or not a user is signed
+   * in. Runs an immediate check (no startup delay) so the "Update" button
+   * can appear as soon as a download completes, then schedules a recurring
+   * check every 4 hours. Idempotent: a second call while running is a no-op
+   * so a flurry of calls doesn't pile up timers.
    */
   startScheduler(): void {
     if (this.disabled || this.schedulerRunning) return;
     this.schedulerRunning = true;
     this.deps.logger.info('update-service: scheduler started', {
-      initialDelayMs: INITIAL_CHECK_DELAY_MS,
       intervalMs: CHECK_INTERVAL_MS,
     });
-    this.initialTimer = setTimeout(() => {
-      this.initialTimer = null;
-      void this.runCheck('scheduled');
-    }, INITIAL_CHECK_DELAY_MS);
+    void this.runCheck('scheduled');
     this.intervalTimer = setInterval(() => {
       void this.runCheck('scheduled');
     }, CHECK_INTERVAL_MS);
   }
 
   /**
-   * Stop periodic checks. Called by main.ts on sign-out so we don't poll the
-   * endpoint while unauthenticated. Any in-flight check completes normally;
-   * the state machine is not reset (a download already in progress finishes,
-   * a `ready` state persists across the sign-out so the banner reappears on
-   * the next sign-in without re-downloading).
+   * Stop periodic checks. Called from `shutdown()` at app quit so timers stop
+   * firing during teardown. Not wired to sign-out anymore — checks run for the
+   * app's whole lifetime regardless of auth. Any in-flight check completes
+   * normally; the state machine is not reset (a download in progress finishes,
+   * a `ready` state persists).
    */
   stopScheduler(): void {
     if (!this.schedulerRunning) return;
     this.schedulerRunning = false;
-    if (this.initialTimer) {
-      clearTimeout(this.initialTimer);
-      this.initialTimer = null;
-    }
     if (this.intervalTimer) {
       clearInterval(this.intervalTimer);
       this.intervalTimer = null;

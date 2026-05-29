@@ -21,6 +21,7 @@ import { DictationsTiles } from './components/DictationsTiles';
 import { SettingsPage } from './components/SettingsPage';
 import { OnboardingFlow } from './onboarding/OnboardingFlow';
 import { SignInScreen } from './SignInScreen';
+import { UpdateButton } from './components/UpdateButton';
 import { useSettings } from './hooks/useSettings';
 
 interface AuthState {
@@ -62,7 +63,14 @@ export function App() {
   }
 
   if (!auth.isAuthenticated) {
-    return <SignInScreen configMissing={auth.configMissing} />;
+    // These screens have no header, so the "Update" button is pinned
+    // top-right as an overlay. It renders only when an update is ready.
+    return (
+      <>
+        <UpdateButton className="fixed right-3 top-3 z-50" />
+        <SignInScreen configMissing={auth.configMissing} />
+      </>
+    );
   }
 
   // Authenticated but wizard status not yet fetched.
@@ -76,12 +84,15 @@ export function App() {
 
   if (!wizardDone) {
     return (
-      <OnboardingFlow
-        onComplete={async () => {
-          await window.electronAPI.wizard.complete();
-          setWizardDone(true);
-        }}
-      />
+      <>
+        <UpdateButton className="fixed right-3 top-3 z-50" />
+        <OnboardingFlow
+          onComplete={async () => {
+            await window.electronAPI.wizard.complete();
+            setWizardDone(true);
+          }}
+        />
+      </>
     );
   }
 
