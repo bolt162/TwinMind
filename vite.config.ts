@@ -1,9 +1,10 @@
 /**
  * Vite config — multi-page renderer build.
  *
- * Two entry points: the main app window (`index.html`) and the floating
- * HUD overlay (`hud.html`). Each gets its own bundle so the HUD's tiny
- * payload doesn't include settings/onboarding code.
+ * Three entry points: the main app window (`index.html`), the floating
+ * HUD overlay (`hud.html`), and the meeting-detection notification toast
+ * (`notify.html`). Each gets its own bundle so the small overlay payloads
+ * don't include settings/onboarding code.
  *
  * Dev: `npm run dev:renderer` serves both at http://localhost:5173/ with
  * `/index.html` and `/hud.html` paths.
@@ -26,6 +27,7 @@ export default defineConfig({
       input: {
         main: path.resolve(__dirname, 'src/renderer/index.html'),
         hud: path.resolve(__dirname, 'src/renderer/hud.html'),
+        notify: path.resolve(__dirname, 'src/renderer/notify.html'),
       },
     },
   },

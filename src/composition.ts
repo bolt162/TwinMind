@@ -60,7 +60,6 @@ import type { AudioProcessLink } from '@core/audio/AudioProcessLink';
 import type { ISecureStorage } from '@platform/ISecureStorage';
 import type { IPermissionService } from '@platform/IPermissionService';
 import type { IPasteService } from '@platform/IPasteService';
-import type { INotificationService } from '@platform/INotificationService';
 import type { IHotkeyManager } from '@platform/IHotkeyManager';
 import type { IGlobeKeyManager } from '@platform/IGlobeKeyManager';
 import type { IMicActivityMonitor } from '@platform/IMicActivityMonitor';
@@ -71,7 +70,6 @@ export interface PlatformServices {
   readonly secureStorage: ISecureStorage;
   readonly permissions: IPermissionService;
   readonly paste: IPasteService;
-  readonly notifications: INotificationService;
   readonly hotkeys: IHotkeyManager;
   readonly micActivity?: IMicActivityMonitor;
   readonly globeKey?: IGlobeKeyManager;

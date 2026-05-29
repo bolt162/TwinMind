@@ -27,6 +27,15 @@ export const PUSH = {
   HOTKEY_CHANGED: 'hotkey_changed',
   HOTKEY_CAPTURE_KEY: 'hotkey_capture_key',
   MIC_DEVICE_LOST: 'mic_device_lost',
+  /**
+   * Sent when a recording was paused by system sleep and the Mac has now
+   * woken — main asks the user (via the HUD's resume banner) whether to pick
+   * recording back up. Replaces the old "Resume recording?" system
+   * notification. Accept → RESUME_ACCEPT; the banner's End button / 60s
+   * timeout just clears the banner (no main-side action — the paused session
+   * is left for recovery, matching the prior behavior).
+   */
+  RESUME_PROMPT: 'resume_prompt',
   AUTH_STATE_CHANGED: 'auth_state_changed',
   SUMMARY_STATE_CHANGED: 'summary_state_changed',
   HUD_EDGE_ANCHOR: 'hud_edge_anchor',
@@ -76,7 +85,6 @@ export const REQUEST = {
   PERMISSIONS_REQUEST_MIC: 'permissions.requestMic',
   PERMISSIONS_REQUEST_AUDIO_CAP: 'permissions.requestAudioCap',
   PERMISSIONS_REQUEST_ACCESSIBILITY: 'permissions.requestAccessibility',
-  PERMISSIONS_REQUEST_NOTIFICATIONS: 'permissions.requestNotifications',
   PERMISSIONS_READ: 'permissions.read',
   PERMISSIONS_OPEN_SYSTEM_SETTINGS: 'permissions.openSystemSettings',
   SETTINGS_GET: 'settings.get',
@@ -120,6 +128,26 @@ export const REQUEST = {
   SESSION_RETRY_SUMMARY: 'session.retrySummary',
   SESSION_OPEN_SUMMARY: 'session.openSummary',
   REC_DICTATION_LIMIT_DISMISS: 'recording.dictationLimitDismiss',
+  /**
+   * Sent from the in-app meeting-detection notification window when the user
+   * clicks "Start" on the "Recording detected" prompt. Main starts a meeting
+   * recording and records the prompt outcome. Replaces the old system-
+   * notification action callback.
+   */
+  MEETING_ACCEPT: 'meeting.accept',
+  /**
+   * Sent when the user dismisses the meeting-detection prompt, or it auto-
+   * times-out. `reason` distinguishes the two so analytics / suppression can
+   * tell an explicit decline from an ignored prompt.
+   */
+  MEETING_DISMISS: 'meeting.dismiss',
+  /**
+   * Sent from the HUD's resume banner when the user clicks "Resume" after a
+   * sleep-induced pause. Main starts a fresh meeting recording (titled from
+   * the paused session). The banner's End / timeout path needs no IPC — it
+   * just clears the banner.
+   */
+  RESUME_ACCEPT: 'recording.resumeAccept',
   /** Read the current update-state snapshot (for renderer initial mount). */
   UPDATE_GET_STATE: 'update.getState',
   /** Manual "Check for updates" trigger from Settings. */
@@ -168,7 +196,6 @@ export interface PermissionStateChanged {
   readonly mic: PermissionGrant;
   readonly audioCapture: PermissionGrant;
   readonly accessibility: PermissionGrant;
-  readonly notifications: PermissionGrant;
 }
 
 export type MicActivityKind = 'detected' | 'notified' | 'dismissed' | 'accepted';
@@ -296,6 +323,15 @@ export interface MicPermissionRequired {
 }
 
 /**
+ * Sent when a sleep-paused recording can be resumed after wake. The HUD shows
+ * a "Resume recording?" banner; `sessionId` is the paused session, echoed back
+ * on RESUME_ACCEPT so main can title the resumed recording.
+ */
+export interface ResumePrompt {
+  readonly sessionId: string;
+}
+
+/**
  * Sent when macOS Accessibility trust for the app transitions. `granted:
  * false` means the user (or the OS) flipped the toggle off — Fn dictation
  * and configurable hotkeys are now disabled, paste falls back to clipboard
@@ -387,11 +423,26 @@ export interface StopMeetingInput {
   readonly sessionId: string;
 }
 
+/** Why a meeting-detection prompt was dismissed without being accepted. */
+export type MeetingDismissReason = 'dismissed' | 'timed_out';
+
+export interface MeetingAcceptInput {
+  readonly promptId: string;
+}
+export interface MeetingDismissInput {
+  readonly promptId: string;
+  readonly reason: MeetingDismissReason;
+}
+
+export interface ResumeAcceptInput {
+  readonly sessionId: string;
+}
+
 export interface PermissionResult {
   readonly granted: boolean;
 }
 
-export type PermissionKind = 'mic' | 'audioCapture' | 'accessibility' | 'notifications';
+export type PermissionKind = 'mic' | 'audioCapture' | 'accessibility';
 export interface OpenSystemSettingsInput {
   readonly kind: PermissionKind;
 }
@@ -589,6 +640,7 @@ export type HudPillVisual =
   | 'disconnected'
   | 'micPermission'
   | 'accessibilityRequired'
+  | 'resumeRecording'
   | 'copiedToast';
 
 export interface HudSetVisualStateInput {
@@ -691,6 +743,7 @@ export interface PushPayloads {
   [PUSH.HOTKEY_CHANGED]: HotkeyChanged;
   [PUSH.HOTKEY_CAPTURE_KEY]: HotkeyCaptureKey;
   [PUSH.MIC_DEVICE_LOST]: MicDeviceLost;
+  [PUSH.RESUME_PROMPT]: ResumePrompt;
   [PUSH.AUTH_STATE_CHANGED]: AuthStateChanged;
   [PUSH.SUMMARY_STATE_CHANGED]: SummaryStateChanged;
   [PUSH.HUD_EDGE_ANCHOR]: HudEdgeAnchor;
@@ -709,9 +762,8 @@ export interface RequestPayloads {
   [REQUEST.PERMISSIONS_REQUEST_MIC]: { input: Empty; output: PermissionResult };
   [REQUEST.PERMISSIONS_REQUEST_AUDIO_CAP]: { input: Empty; output: PermissionResult };
   [REQUEST.PERMISSIONS_REQUEST_ACCESSIBILITY]: { input: Empty; output: PermissionResult };
-  [REQUEST.PERMISSIONS_REQUEST_NOTIFICATIONS]: { input: Empty; output: PermissionResult };
   [REQUEST.PERMISSIONS_READ]: {
-    input: { kind: 'mic' | 'audioCapture' | 'accessibility' | 'notifications' };
+    input: { kind: 'mic' | 'audioCapture' | 'accessibility' };
     output: { grant: PermissionGrant };
   };
   [REQUEST.PERMISSIONS_OPEN_SYSTEM_SETTINGS]: { input: OpenSystemSettingsInput; output: Empty };
@@ -784,6 +836,9 @@ export interface RequestPayloads {
   [REQUEST.SESSION_RETRY_SUMMARY]: { input: SessionRetrySummaryInput; output: Empty };
   [REQUEST.SESSION_OPEN_SUMMARY]: { input: SessionOpenSummaryInput; output: Empty };
   [REQUEST.REC_DICTATION_LIMIT_DISMISS]: { input: Empty; output: Empty };
+  [REQUEST.MEETING_ACCEPT]: { input: MeetingAcceptInput; output: Empty };
+  [REQUEST.MEETING_DISMISS]: { input: MeetingDismissInput; output: Empty };
+  [REQUEST.RESUME_ACCEPT]: { input: ResumeAcceptInput; output: Empty };
   [REQUEST.UPDATE_GET_STATE]: { input: Empty; output: UpdateStateChanged };
   [REQUEST.UPDATE_CHECK_NOW]: { input: Empty; output: Empty };
   /**

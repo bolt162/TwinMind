@@ -1,13 +1,12 @@
 /**
  * TranscriptionUx — UI state machine for upload retry surfaces.
  *
- * Drives three things on top of the UploadQueue's chunk lifecycle:
- *   1. `PUSH.TRANSCRIPTION_UI_STATE` to the HUD (idle / retrying / failed).
- *   2. One OS notification per session that has any retryable permanent
- *      failure (debounced via `notifiedSessions` until the user clicks
- *      Retry on that session).
- *   3. The "Open TwinMind" click action on the notification, which brings
- *      the main window forward and switches to the Sessions tab.
+ * Drives the HUD's upload-retry surface on top of the UploadQueue's chunk
+ * lifecycle: `PUSH.TRANSCRIPTION_UI_STATE` (idle / retrying / failed). The
+ * `failed{sessionId}` state renders the HUD's `failed` banner (Retry/History),
+ * which is the sole user-facing surface for a permanent transcription failure.
+ * (There is no longer an OS notification — see the in-app notification
+ * migration; failures surface only through the HUD banner.)
  *
  * State transitions (recording-state is independent; HUD prioritises the
  * waveform during recording):
@@ -26,16 +25,12 @@
 
 import type { JobStore } from '@core/storage/JobStore';
 import type { TranscriptionUiState } from '@ipc/channels';
-import type { INotificationService } from '@platform/INotificationService';
 
 /** What main.ts hands us so we can broadcast + open windows. */
 export interface TranscriptionUxDeps {
   readonly store: JobStore;
-  readonly notifications: INotificationService;
   /** Broadcast the current UI state to the HUD. */
   readonly broadcastToHud: (state: TranscriptionUiState) => void;
-  /** Bring the main window forward and switch to the Sessions tab. */
-  readonly openSessionsTab: () => void;
   /**
    * Optional: fires the moment every chunk of `sessionId` has reached a
    * terminal state (completed / failed_permanent). main.ts uses this to
@@ -55,8 +50,6 @@ const RETRYABLE_CLASSES = new Set([
 
 export class TranscriptionUx {
   private state: TranscriptionUiState = { kind: 'idle' };
-  /** Sessions that have already shown one toast — cleared on user retry. */
-  private readonly notifiedSessions = new Set<string>();
   /** Chunks reset by the most recent retry click; cleared as each finishes. */
   private readonly retryBatch = new Set<string>();
   /**
@@ -121,9 +114,9 @@ export class TranscriptionUx {
 
   /**
    * Hook into `uploadQueue.on('chunk_failed_permanent')`. Only retryable
-   * classes flip the UX; auth/bad-audio failures stay silent here. The
-   * notification dedupe is per-session: we add to `notifiedSessions` and
-   * only show again after the user actually clicks Retry on that session.
+   * classes flip the UX; auth/bad-audio failures stay silent here. The user-
+   * facing surface is the HUD's `failed` banner (Retry/History) — bound to
+   * the most-recent failed session below.
    */
   onChunkFailedPermanent(chunkId: string, errorClass: string): void {
     // Always remove from the retry batch — whether or not the failure is
@@ -147,11 +140,6 @@ export class TranscriptionUx {
     // multiple sessions fail in a row.
     this.currentFailedSessionId = sessionId;
 
-    if (!this.notifiedSessions.has(sessionId)) {
-      this.notifiedSessions.add(sessionId);
-      this.showNotification(sessionId);
-    }
-
     this.recompute();
   }
 
@@ -166,7 +154,6 @@ export class TranscriptionUx {
       this.currentFailedSessionId !== null &&
       this.deps.store.countFailedChunks(this.currentFailedSessionId) === 0
     ) {
-      this.notifiedSessions.delete(this.currentFailedSessionId);
       this.currentFailedSessionId = null;
     }
     this.recompute();
@@ -276,8 +263,6 @@ export class TranscriptionUx {
    * failed_permanent).
    */
   onRetryRequested(sessionId: string, chunkIds: ReadonlyArray<string>): void {
-    // Allow this session to notify again if its retry fails permanently.
-    this.notifiedSessions.delete(sessionId);
     for (const id of chunkIds) this.retryBatch.add(id);
     this.recompute();
   }
@@ -363,24 +348,6 @@ export class TranscriptionUx {
     if (statesEqual(this.state, next)) return;
     this.state = next;
     this.deps.broadcastToHud(next);
-  }
-
-  private showNotification(sessionId: string): void {
-    const session = this.deps.store.getSession(sessionId);
-    const label =
-      session?.title ??
-      (session?.mode === 'meeting' ? 'a meeting' : 'a dictation');
-    this.deps.notifications.show(
-      {
-        title: 'Transcription failed',
-        body: `Couldn't transcribe parts of "${label}". Open TwinMind to retry.`,
-        actions: [{ id: 'open', label: 'Open' }],
-        autoDismissMs: 30_000,
-      },
-      (action) => {
-        if (action === 'open') this.deps.openSessionsTab();
-      },
-    );
   }
 }
 

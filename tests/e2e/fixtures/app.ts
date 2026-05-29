@@ -102,7 +102,7 @@ function installSlowMo(samplePage: Page): void {
 }
 
 /** Match the types declared in `src/platform/test/e2eHooks.ts`. */
-export type PermissionKind = 'mic' | 'audioCapture' | 'accessibility' | 'notifications';
+export type PermissionKind = 'mic' | 'audioCapture' | 'accessibility';
 export type PermissionGrant = 'granted' | 'denied' | 'not_determined' | 'unavailable';
 
 export interface E2EDiagnostics {
@@ -443,7 +443,6 @@ function makeTestApp(
     await main.getByTestId('onboarding-mic-next').click();
     await main.getByTestId('onboarding-audiocap-next').click();
     await main.getByTestId('onboarding-accessibility-next').click();
-    await main.getByTestId('onboarding-notifications-next').click();
     await main.getByTestId('onboarding-done-button').click();
   };
 

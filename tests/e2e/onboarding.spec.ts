@@ -46,12 +46,9 @@ test('B1 walks every wizard step → main app + visible HUD', async ({ app }) =>
   await main.getByTestId('onboarding-audiocap-next').click();
   await expect(wizard).toHaveAttribute('data-onboarding-step', 'accessibility');
 
-  // accessibility → notifications.
+  // accessibility → done. (Notifications step removed — TwinMind uses in-app
+  // notifications, so there's no macOS notification permission to request.)
   await main.getByTestId('onboarding-accessibility-next').click();
-  await expect(wizard).toHaveAttribute('data-onboarding-step', 'notifications');
-
-  // notifications → done.
-  await main.getByTestId('onboarding-notifications-next').click();
   await expect(wizard).toHaveAttribute('data-onboarding-step', 'done');
 
   // Done → main app.

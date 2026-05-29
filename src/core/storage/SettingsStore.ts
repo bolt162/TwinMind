@@ -72,6 +72,15 @@ export interface AppSettings {
     /** When true, replace the notification with silent auto-recording. */
     autoStart: boolean;
   };
+  notifications: {
+    /**
+     * Master switch for TwinMind's in-app notifications (the top-right
+     * meeting-detection toast today). Off → the toast is suppressed even when
+     * a meeting is detected. Does NOT gate `meetingDetection.autoStart`
+     * (silent auto-record is a separate choice) or HUD banners.
+     */
+    enabled: boolean;
+  };
   advanced: {
     logLevel: 'trace' | 'debug' | 'info' | 'warn' | 'error';
     /**
@@ -105,6 +114,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   dictation: { customPrompt: null },
   privacy: { sendAudioToProvider: true, autoDeleteOlderThanDays: 30 },
   meetingDetection: { enabled: true, autoStart: false },
+  notifications: { enabled: true },
   advanced: { logLevel: 'info', asrProvider: 'twinmind', vadSilenceThresholdDbfs: -50 },
 };
 
@@ -231,6 +241,7 @@ function mergeDefaults(user: Partial<AppSettings>): AppSettings {
       ...DEFAULT_SETTINGS.meetingDetection,
       ...(user.meetingDetection ?? {}),
     },
+    notifications: { ...DEFAULT_SETTINGS.notifications, ...(user.notifications ?? {}) },
     advanced: mergeAdvanced(user.advanced),
   };
 }

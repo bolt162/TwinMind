@@ -17,12 +17,22 @@ declare global {
         startMeeting(input?: { title?: string }): Promise<{ sessionId: string }>;
         stopMeeting(input: { sessionId: string }): Promise<Record<string, never>>;
         dictationLimitDismiss(): Promise<Record<string, never>>;
+        resumeAccept(
+          input: RequestPayloads['recording.resumeAccept']['input'],
+        ): Promise<Record<string, never>>;
+      };
+      readonly meeting: {
+        accept(
+          input: RequestPayloads['meeting.accept']['input'],
+        ): Promise<Record<string, never>>;
+        dismiss(
+          input: RequestPayloads['meeting.dismiss']['input'],
+        ): Promise<Record<string, never>>;
       };
       readonly permissions: {
         requestMic(): Promise<{ granted: boolean }>;
         requestAudioCapture(): Promise<{ granted: boolean }>;
         requestAccessibility(): Promise<{ granted: boolean }>;
-        requestNotifications(): Promise<{ granted: boolean }>;
         read(
           input: RequestPayloads['permissions.read']['input'],
         ): Promise<RequestPayloads['permissions.read']['output']>;
@@ -146,6 +156,9 @@ declare global {
         ): () => void;
         micDeviceLost(
           cb: (e: PushPayloads['mic_device_lost']) => void,
+        ): () => void;
+        resumePrompt(
+          cb: (e: PushPayloads['resume_prompt']) => void,
         ): () => void;
         summaryStateChanged(
           cb: (e: PushPayloads['summary_state_changed']) => void,

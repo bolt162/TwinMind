@@ -51,6 +51,7 @@ import type { AppSettings } from '@core/storage/SettingsStore';
 import type { AudioProcessLink } from '@core/audio/AudioProcessLink';
 import type { AudioToMain, MainToAudio } from '@audio-process/protocol';
 import { FloatingHudWindow } from './main/FloatingHudWindow';
+import { NotificationWindow } from './main/NotificationWindow';
 import { TranscriptionUx } from './main/TranscriptionUx';
 import { TrayManager } from './main/Tray';
 import { PowerMonitorAdapter } from '@core/audio/PowerMonitorAdapter';
@@ -58,7 +59,6 @@ import { HotkeyGestureRecognizer } from '@core/hotkey/HotkeyGestureRecognizer';
 import { DarwinSecureStorage } from '@platform/darwin/DarwinSecureStorage';
 import { DarwinPermissionService } from '@platform/darwin/DarwinPermissionService';
 import { DarwinPasteService } from '@platform/darwin/DarwinPasteService';
-import { DarwinNotificationService } from '@platform/darwin/DarwinNotificationService';
 import { DarwinHotkeyManager } from '@platform/darwin/DarwinHotkeyManager';
 import { DarwinGlobeKeyManager } from '@platform/darwin/DarwinGlobeKeyManager';
 import { DarwinDeviceMonitor } from '@platform/darwin/DarwinDeviceMonitor';
@@ -195,6 +195,7 @@ let composed: ComposedApp | null = null;
 let composedBindings: ComposedBindings | null = null;
 let mainWindow: BrowserWindow | null = null;
 let hud: FloatingHudWindow | null = null;
+let notifyWindow: NotificationWindow | null = null;
 let audioProcessHandle: UtilityProcess | null = null;
 let audioPort: MessagePortMain | null = null;
 let bridge: IpcBridgeMain | null = null;
@@ -246,6 +247,8 @@ const HUD_HTML = path.join(__dirname, '..', 'renderer', 'hud.html');
 const MAIN_HTML = path.join(__dirname, '..', 'renderer', 'index.html');
 const HUD_DEV_URL = 'http://localhost:5173/hud.html';
 const MAIN_DEV_URL = 'http://localhost:5173/';
+const NOTIFY_HTML = path.join(__dirname, '..', 'renderer', 'notify.html');
+const NOTIFY_DEV_URL = 'http://localhost:5173/notify.html';
 
 /**
  * Age threshold (ms) for the sibling sweep in `onChunkCompleted` that
@@ -391,7 +394,6 @@ function buildPlatformServices(): PlatformServices {
           mic: 'granted',
           audioCapture: 'granted',
           accessibility: 'granted',
-          notifications: 'granted',
         });
       })()
     : new DarwinPermissionService();
@@ -402,7 +404,6 @@ function buildPlatformServices(): PlatformServices {
         return new FakePasteService();
       })()
     : new DarwinPasteService();
-  const notifications = new DarwinNotificationService();
   const hotkeys = new DarwinHotkeyManager();
   const deviceMonitor = new DarwinDeviceMonitor();
   let micActivity: IMicActivityMonitor | undefined;
@@ -422,7 +423,6 @@ function buildPlatformServices(): PlatformServices {
     secureStorage,
     permissions,
     paste,
-    notifications,
     hotkeys,
     micActivity,
     globeKey,
@@ -625,40 +625,6 @@ function wireIpc(b: IpcBridgeMain): void {
   b.handle(REQUEST.PERMISSIONS_REQUEST_ACCESSIBILITY, async () => {
     const grant = await requireShell().platform.permissions.request('accessibility');
     return { granted: grant === 'granted' };
-  });
-  b.handle(REQUEST.PERMISSIONS_REQUEST_NOTIFICATIONS, async () => {
-    // Prompt through Electron's own Notification API — NOT a native
-    // UNUserNotificationCenter.requestAuthorization call. Electron must remain
-    // the sole owner of the notification center: it sets the delegate that
-    // lets banners present while the app is in the foreground. A second,
-    // independent UNUserNotificationCenter consumer in the native addon
-    // displaced that ownership and silently suppressed all meeting banners.
-    // Showing an Electron notification triggers the OS authorization prompt the
-    // first time (when not_determined) and registers Electron's delegate. The
-    // live status pill reads the real grant separately (read-only path).
-    try {
-      const { Notification: ElectronNotification } = await import('electron');
-      if (ElectronNotification.isSupported()) {
-        const n = new ElectronNotification({
-          title: 'TwinMind',
-          body: "You're all set to receive meeting notifications.",
-          silent: true,
-        });
-        n.show();
-        setTimeout(() => {
-          try {
-            n.close();
-          } catch {
-            /* already gone */
-          }
-        }, 2000);
-      }
-    } catch (err) {
-      requireShell().logger.warn('notifications request: show failed', {
-        message: err instanceof Error ? err.message : String(err),
-      });
-    }
-    return { granted: true };
   });
   b.handle(REQUEST.PERMISSIONS_READ, async ({ kind }) => ({
     grant: requireShell().platform.permissions.read(kind),
@@ -902,6 +868,41 @@ function wireIpc(b: IpcBridgeMain): void {
     // limit banner. Just clears the banner state; the Dictate button
     // separately invokes REC_START_DICTATION right after.
     composedBindings?.transcriptionUx.onDictationLimitDismissed();
+    return {};
+  });
+  // ── In-app meeting-detection prompt (replaces the old system notification) ──
+  // The toast in the NotificationWindow calls these. Accept starts a meeting
+  // and records the outcome; dismiss/timeout just records the outcome. Both
+  // hide the toast. Mirrors the logic the old notification's action callback
+  // ran inline.
+  b.handle(REQUEST.MEETING_ACCEPT, ({ promptId }) => {
+    const c = requireComposed();
+    notifyWindow?.hide();
+    c.meetingDetection?.recordOutcome(promptId, 'accepted');
+    c.analytics.track('meeting_notification_outcome', { action: 'accepted' });
+    // Mic-permission gate, same as every other start path. If it's not
+    // granted, ensureMicGrantedOrBanner pushes the HUD banner and we bail.
+    if (!ensureMicGrantedOrBanner('meeting')) return {};
+    c.orchestrator.startMeeting();
+    hud?.revealOnActiveDisplay();
+    return {};
+  });
+  b.handle(REQUEST.MEETING_DISMISS, ({ promptId, reason }) => {
+    const c = requireComposed();
+    notifyWindow?.hide();
+    c.meetingDetection?.recordOutcome(promptId, reason);
+    c.analytics.track('meeting_notification_outcome', { action: reason });
+    return {};
+  });
+  // ── In-app sleep/resume prompt (replaces the old system notification) ──
+  // Fired by the HUD's resume banner "Resume" button. Starts a fresh meeting
+  // titled from the paused session. "End" / timeout never reach main — the
+  // HUD just clears the banner.
+  b.handle(REQUEST.RESUME_ACCEPT, ({ sessionId }) => {
+    const c = requireComposed();
+    if (!ensureMicGrantedOrBanner('meeting')) return {};
+    c.orchestrator.startMeeting({ title: `Resumed from ${sessionId.slice(0, 8)}` });
+    hud?.revealOnActiveDisplay();
     return {};
   });
   b.handle(REQUEST.REC_RESUME_FROM_DEVICE_LOSS, ({ sessionId, deviceId }) => {
@@ -1150,7 +1151,6 @@ function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
   // ─── TranscriptionUx ─────────────────────────────────────────────────────
   const transcriptionUx = new TranscriptionUx({
     store: c.jobStore,
-    notifications: s.platform.notifications,
     broadcastToHud: (state) => {
       if (!bridge) return;
       const targets: WebContents[] = [];
@@ -1164,7 +1164,6 @@ function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
         }
       }
     },
-    openSessionsTab,
     // Called once every chunk of the session has reached a terminal state.
     // Two jobs:
     //   1) Fire the meeting-summary call (no-op for dictation sessions).
@@ -1309,24 +1308,18 @@ function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
     logger: c.logger,
   });
   power.onResumePrompt((e) => {
-    s.platform.notifications.show(
-      {
-        title: 'Resume recording?',
-        body: 'Your recording was paused when the Mac went to sleep.',
-        actions: [
-          { id: 'resume', label: 'Resume' },
-          { id: 'end', label: 'End' },
-        ],
-        autoDismissMs: 60_000,
-      },
-      (action) => {
-        if (action === 'resume') {
-          if (!ensureMicGrantedOrBanner('meeting')) return;
-          c.orchestrator.startMeeting({ title: `Resumed from ${e.sessionId.slice(0, 8)}` });
-          hud?.revealOnActiveDisplay();
-        }
-      },
-    );
+    // In-app resume prompt: show the HUD's resume banner instead of a macOS
+    // system notification. The user's "Resume" click comes back via
+    // RESUME_ACCEPT (which starts a fresh meeting); "End" / 60s timeout are
+    // handled entirely in the HUD (the paused session is left for recovery,
+    // matching the prior behavior).
+    if (!bridge || !hud) return;
+    try {
+      bridge.broadcast(hud.webContents(), PUSH.RESUME_PROMPT, { sessionId: e.sessionId });
+      hud.revealOnActiveDisplay();
+    } catch {
+      /* HUD torn down */
+    }
   });
 
   // ─── Meeting auto-detection ──────────────────────────────────────────────
@@ -1344,58 +1337,30 @@ function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
         hud?.revealOnActiveDisplay();
         return;
       }
-      // Normal path: try to show the notification. Wrap in try/catch because
-      // the underlying `new Notification()` / `notification.show()` can throw
-      // on macOS when the user has denied notification permission at the OS
-      // level (DarwinPermissionService can't introspect that state — always
-      // reports 'granted', see §investigation notes). Without this catch the
-      // exception used to be swallowed silently inside the event-listener
-      // callback, costing us every diagnostic signal we could've had.
-      try {
-        s.platform.notifications.show(
-          {
-            title: 'Recording detected',
-            body: 'Start a meeting note?',
-            actions: [{ id: 'start', label: 'Start' }],
-            closeButtonText: 'Dismiss',
-            autoDismissMs: 60_000,
-          },
-          (action) => {
-            const outcome =
-              action === 'start'
-                ? 'accepted'
-                : action === '__timed_out__'
-                  ? 'timed_out'
-                  : 'dismissed';
-            c.meetingDetection?.recordOutcome(evt.promptId, outcome);
-            c.analytics.track('meeting_notification_outcome', { action: outcome });
-            if (outcome === 'accepted') {
-              if (!ensureMicGrantedOrBanner('meeting')) return;
-              c.orchestrator.startMeeting();
-              hud?.revealOnActiveDisplay();
-            }
-          },
-        );
-        // Track AFTER show() returns without throwing — the event now
-        // honestly reflects "the OS accepted our notification call". Earlier
-        // versions fired this before show(), so the metric was useless for
-        // diagnosing the "users don't see notifications" bug.
-        c.analytics.track('meeting_notification_shown', { trigger: 'mic_activity' });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        // Intentionally LOUD — the previous silent-swallow was the bug.
-        s.logger.error('meeting_notification_show_failed', {
-          promptId: evt.promptId,
-          message: msg,
-        });
-        c.analytics.track('meeting_notification_failed', {
-          // Trim defensively; error messages from native code can be long.
-          message: msg.slice(0, 200),
-        });
-        // Deliberately do NOT call recordOutcome here — even though the
-        // outcome no longer drives suppression, writing a fake outcome for
-        // a notification the user never saw would muddle the diagnostic
-        // activity log. The next mic-start cycle will simply retry.
+      // Notifications master switch (Settings → Permissions → Notifications).
+      // When off, suppress the meeting-detection toast entirely — detection
+      // still runs + logs, but the user opted out of the prompt.
+      if (!cfg.notifications.enabled) return;
+      // Normal path: show the in-app meeting-detection toast (top-right
+      // notification window). The user's choice comes back via the
+      // MEETING_ACCEPT / MEETING_DISMISS IPC handlers, which record the
+      // outcome and (on accept) start the meeting. This replaces the old
+      // macOS system notification — in-app means notifications no longer
+      // depend on the (fragile) macOS notification permission. We push the
+      // promptId so the renderer can echo it back on the user's action.
+      notifyWindow?.show();
+      if (bridge && notifyWindow) {
+        try {
+          bridge.broadcast(notifyWindow.webContents(), PUSH.MEETING_DETECTED, {
+            promptId: evt.promptId,
+          });
+          c.analytics.track('meeting_notification_shown', { trigger: 'mic_activity' });
+        } catch (err) {
+          s.logger.error('meeting_notification_show_failed', {
+            promptId: evt.promptId,
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
       }
     });
   }
@@ -2031,20 +1996,11 @@ app.whenReady().then(async () => {
     // orchestrator now emits its own 'chunk_persisted' event AFTER
     // closeChunk's async write completes; main subscribes inside
     // attachComposedBindings (search 'chunkPersistedDispose').
-    if (msg.type === 'mic_rebound') {
-      if (!shell) return;
-      shell.platform.notifications.show(
-        {
-          title: 'Microphone changed',
-          body: "Your input device changed mid-recording. We've switched to the new default and recording continues.",
-          actions: [],
-          autoDismissMs: 6_000,
-        },
-        () => {
-          /* no actions */
-        },
-      );
-    }
+    // NB: a 'mic_rebound' message (native auto-switched the input device
+    // mid-recording) used to pop a "Microphone changed" system notification
+    // here. Dropped during the in-app-notification migration — recording
+    // visibly continues on the HUD waveform, so the notice was low-value and
+    // not worth its own in-app surface. The native rebind itself is unaffected.
   });
 
   // 2. Build the shell.
@@ -2232,6 +2188,14 @@ app.whenReady().then(async () => {
   hud.webContents().once('did-finish-load', () => {
     broadcastAccessibilityLost(accessibilityWatcher?.current() ?? true);
   });
+  // In-app meeting-detection notification toast (top-right). Constructed
+  // unconditionally and kept hidden; revealed only when a meeting is detected.
+  // Separate window from the HUD on purpose (see NotificationWindow docstring).
+  notifyWindow = new NotificationWindow(
+    PRELOAD_PATH,
+    NOTIFY_HTML,
+    process.env.NODE_ENV === 'development' ? NOTIFY_DEV_URL : undefined,
+  );
   mainWindow = createMainWindow();
   tray = new TrayManager({ onOpenHome: () => openHome(), logger: shell.logger });
   tray.init();
@@ -2258,6 +2222,7 @@ app.on('before-quit', async (event) => {
   shell.analytics.track('app_quit', { reason: 'user' });
   tray?.destroy();
   hud?.destroy();
+  notifyWindow?.destroy();
   accessibilityWatcher?.stop();
   accessibilityWatcher = null;
   if (composedBindings) {

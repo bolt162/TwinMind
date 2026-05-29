@@ -46,6 +46,7 @@ export function SettingsPage() {
   const meeting = (draft.meetingDetection ?? {}) as Record<string, unknown>;
   const hotkeys = (draft.hotkeys ?? {}) as Record<string, unknown>;
   const dictation = (draft.dictation ?? {}) as Record<string, unknown>;
+  const notifications = (draft.notifications ?? {}) as Record<string, unknown>;
 
   return (
     <div className="space-y-6">
@@ -54,7 +55,10 @@ export function SettingsPage() {
       </Section>
 
       <Section title="Permissions">
-        <PermissionsCard />
+        <PermissionsCard
+          notificationsEnabled={Boolean(notifications.enabled ?? true)}
+          onToggleNotifications={(v) => setPath('notifications.enabled', v)}
+        />
       </Section>
 
       <Section title="Meeting auto-detection">
@@ -569,24 +573,75 @@ function InputDeviceField({
 //     against kTCCServiceAudioCapture (wired through the native addon).
 //     Same 2s poll pattern as mic — a revoke via System Settings is reflected
 //     within one tick.
-//   - Notifications: NO live introspection. macOS gives Electron sole
-//     ownership of UNUserNotificationCenter (the delegate that presents
-//     banners), so any second consumer that reads/requests authorization
-//     suppresses the app's own meeting banners. We therefore drive this row
-//     off a local "requested" flag (shared with onboarding) rather than the
-//     OS state. The OS prompt is fired through Electron's Notification API
-//     (main.ts); the real on/off lives in System Settings → Notifications.
+//
+// Notifications are NOT a macOS permission for TwinMind — it uses its own
+// in-app notifications (the top-right meeting-detection toast). The row below
+// is therefore a simple on/off app-setting toggle, not an OS-permission row.
 
 type GrantState = 'granted' | 'denied' | 'not_determined' | 'unavailable';
 
-function PermissionsCard() {
+function PermissionsCard({
+  notificationsEnabled,
+  onToggleNotifications,
+}: {
+  notificationsEnabled: boolean;
+  onToggleNotifications: (next: boolean) => void;
+}) {
   return (
     <div className="space-y-3">
       <MicrophoneRow />
       <SystemAudioRow />
       <AccessibilityRow />
-      <NotificationsRow />
+      <NotificationsToggleRow
+        enabled={notificationsEnabled}
+        onChange={onToggleNotifications}
+      />
     </div>
+  );
+}
+
+/**
+ * Notifications row — a plain on/off toggle, not an OS permission. Controls
+ * `settings.notifications.enabled`, the master switch for TwinMind's in-app
+ * notifications (the meeting-detection toast). Off → the toast is suppressed
+ * even when a meeting is detected (main.ts gates on this). Uses the same
+ * switch styling as the Meeting-auto-detection toggles.
+ */
+function NotificationsToggleRow({
+  enabled,
+  onChange,
+}: {
+  enabled: boolean;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <PermissionRow
+      icon={<Bell className="h-4 w-4" />}
+      title="Notifications"
+      description="Show an in-app alert when a meeting is detected."
+      pill={null}
+      actions={
+        <button
+          type="button"
+          role="switch"
+          aria-checked={enabled}
+          aria-label="Toggle notifications"
+          data-testid="settings-notifications-enabled"
+          onClick={() => onChange(!enabled)}
+          className={cn(
+            'relative h-5 w-9 shrink-0 rounded-full transition-colors',
+            enabled ? 'bg-emerald-600' : 'bg-zinc-700',
+          )}
+        >
+          <span
+            className={cn(
+              'absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white transition-transform',
+              enabled && 'translate-x-4',
+            )}
+          />
+        </button>
+      }
+    />
   );
 }
 
@@ -880,94 +935,6 @@ function AccessibilityRow() {
       icon={<AccessibilityIcon className="h-4 w-4" />}
       title="Accessibility"
       description="Required for Fn dictation, custom hotkeys, and auto-paste."
-      pill={pill}
-      actions={actions}
-    />
-  );
-}
-
-// Shared with onboarding's NotificationsStep so granting in either place
-// reflects in the other. We can't read the real OS state (see the
-// PermissionsCard comment), so this best-effort flag is all we have.
-const NOTIFICATIONS_REQUESTED_KEY = 'twinmind.permissions.notificationsRequested';
-
-function readNotificationsRequested(): boolean {
-  try {
-    return localStorage.getItem(NOTIFICATIONS_REQUESTED_KEY) === 'true';
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Notifications row — NO OS introspection (by design; see PermissionsCard
- * comment). Electron must remain the sole owner of UNUserNotificationCenter,
- * so we never read or request authorization natively — that would suppress
- * the app's own meeting banners.
- *
- * Instead the row is driven by a local "requested" flag (shared with
- * onboarding). "Grant" fires the OS prompt through Electron's Notification API
- * (main.ts → PERMISSIONS_REQUEST_NOTIFICATIONS) and records the flag. Once
- * requested, we surface an "Open settings" deep-link, since the authoritative
- * on/off toggle lives in System Settings → Notifications.
- */
-function NotificationsRow() {
-  const [requested, setRequested] = useState<boolean>(() => readNotificationsRequested());
-  const [busy, setBusy] = useState(false);
-
-  const onGrant = async () => {
-    setBusy(true);
-    try {
-      // Electron-owned prompt: shows the macOS dialog the first time, and a
-      // confirmation banner thereafter. We treat the click as "requested"
-      // regardless of the (best-effort) return, matching onboarding.
-      await window.electronAPI.permissions.requestNotifications();
-      try {
-        localStorage.setItem(NOTIFICATIONS_REQUESTED_KEY, 'true');
-      } catch {
-        /* private mode / quota — fine, just no persistence */
-      }
-      setRequested(true);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const onOpenSettings = async () => {
-    setBusy(true);
-    try {
-      await window.electronAPI.permissions.openSystemSettings({ kind: 'notifications' });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const pill = requested ? (
-    <StatusPill tone="granted" label="Enabled" />
-  ) : (
-    <StatusPill tone="unknown" label="Not enabled" />
-  );
-
-  const actions = requested ? (
-    <button
-      type="button"
-      onClick={() => void onOpenSettings()}
-      disabled={busy}
-      className="rounded-md border border-zinc-700 px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
-    >
-      {busy ? 'Opening…' : 'Open settings'}
-    </button>
-  ) : (
-    <PrimaryActionButton onClick={() => void onGrant()} busy={busy}>
-      {busy ? 'Requesting…' : 'Grant'}
-    </PrimaryActionButton>
-  );
-
-  return (
-    <PermissionRow
-      icon={<Bell className="h-4 w-4" />}
-      title="Notifications"
-      description="Lets TwinMind notify you when a meeting is detected. Managed in System Settings → Notifications."
       pill={pill}
       actions={actions}
     />

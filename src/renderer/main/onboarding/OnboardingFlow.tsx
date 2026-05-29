@@ -11,7 +11,7 @@
  */
 
 import { useEffect, useState } from 'react';
-import { Check, ChevronRight, Mic, Radio, Accessibility, Bell } from 'lucide-react';
+import { Check, ChevronRight, Mic, Radio, Accessibility } from 'lucide-react';
 import type { Settings } from '../hooks/useSettings';
 import { cn } from '../components/cn';
 import { formatHotkey, type Hotkey } from '@core/hotkey/HotkeyTypes';
@@ -21,7 +21,6 @@ type Step =
   | 'mic'
   | 'audioCapture'
   | 'accessibility'
-  | 'notifications'
   | 'done';
 
 interface OnboardingFlowProps {
@@ -43,8 +42,7 @@ export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
         {step === 'welcome' && <WelcomeStep onNext={() => advance('mic')} />}
         {step === 'mic' && <MicStep onNext={() => advance('audioCapture')} />}
         {step === 'audioCapture' && <AudioCaptureStep onNext={() => advance('accessibility')} />}
-        {step === 'accessibility' && <AccessibilityStep onNext={() => advance('notifications')} />}
-        {step === 'notifications' && <NotificationsStep onNext={() => advance('done')} />}
+        {step === 'accessibility' && <AccessibilityStep onNext={() => advance('done')} />}
         {step === 'done' && <DoneStep onComplete={onComplete} />}
       </div>
     </div>
@@ -225,28 +223,6 @@ function MicStep({ onNext }: { onNext: () => void }) {
   );
 }
 
-// System-audio capture is introspected via TCC.framework's TCCAccessPreflight
-// (wired through the native addon) — we poll it the same way AccessibilityStep
-// polls Accessibility. Notifications still has no introspection API, so we
-// keep the localStorage hint for that one only.
-const NOTIFICATIONS_REQUESTED_KEY = 'twinmind.permissions.notificationsRequested';
-
-function readLocalFlag(key: string): boolean {
-  try {
-    return localStorage.getItem(key) === 'true';
-  } catch {
-    return false;
-  }
-}
-
-function writeLocalFlag(key: string, value: boolean): void {
-  try {
-    if (value) localStorage.setItem(key, 'true');
-    else localStorage.removeItem(key);
-  } catch {
-    /* private mode or quota — fine, just no persistence */
-  }
-}
 
 function AudioCaptureStep({ onNext }: { onNext: () => void }) {
   // Three states: 'granted' / 'denied' / 'not_determined'. We poll the TCC
@@ -394,49 +370,6 @@ function AccessibilityStep({ onNext }: { onNext: () => void }) {
           </PrimaryButton>
         )}
         <SecondaryButton testId="onboarding-accessibility-next" onClick={onNext}>{granted === true ? 'Continue' : 'Skip for now'}</SecondaryButton>
-      </div>
-    </>
-  );
-}
-
-function NotificationsStep({ onNext }: { onNext: () => void }) {
-  const [granted, setGranted] = useState<boolean | null>(() =>
-    readLocalFlag(NOTIFICATIONS_REQUESTED_KEY) ? true : null,
-  );
-  const [requesting, setRequesting] = useState(false);
-  const request = async () => {
-    setRequesting(true);
-    try {
-      const r = await window.electronAPI.permissions.requestNotifications();
-      setGranted(r.granted);
-      if (r.granted) writeLocalFlag(NOTIFICATIONS_REQUESTED_KEY, true);
-    } finally {
-      setRequesting(false);
-    }
-  };
-  return (
-    <>
-      <StepHeader
-        title="Notifications"
-        subtitle="Used for the meeting auto-detect prompt. You can always disable detection in Settings."
-      />
-      <div className="mb-6 flex items-center gap-3 rounded-lg border border-zinc-800 bg-zinc-950 p-4">
-        <Bell className="h-6 w-6 text-zinc-300" />
-        <div className="text-sm text-zinc-300">
-          {granted === true ? (
-            <span className="text-emerald-400">Granted ✓</span>
-          ) : (
-            'Click Allow — macOS will show its notifications prompt.'
-          )}
-        </div>
-      </div>
-      <div className="flex items-center gap-3">
-        {granted !== true && (
-          <PrimaryButton testId="onboarding-notifications-grant" onClick={request} disabled={requesting}>
-            {requesting ? 'Requesting…' : 'Allow'}
-          </PrimaryButton>
-        )}
-        <SecondaryButton testId="onboarding-notifications-next" onClick={onNext}>{granted === true ? 'Continue' : 'Skip for now'}</SecondaryButton>
       </div>
     </>
   );

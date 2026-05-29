@@ -21,7 +21,6 @@ const ALL_KINDS: ReadonlyArray<PermissionKind> = [
   'mic',
   'audioCapture',
   'accessibility',
-  'notifications',
 ];
 
 export class FakePermissionService implements IPermissionService {

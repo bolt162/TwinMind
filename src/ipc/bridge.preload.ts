@@ -53,12 +53,19 @@ const electronAPI = {
     stopMeeting: (input: { sessionId: string }) =>
       invoke(REQUEST.REC_STOP_MEETING, input),
     dictationLimitDismiss: () => invoke(REQUEST.REC_DICTATION_LIMIT_DISMISS, {}),
+    resumeAccept: (input: RequestPayloads[typeof REQUEST.RESUME_ACCEPT]['input']) =>
+      invoke(REQUEST.RESUME_ACCEPT, input),
+  },
+  meeting: {
+    accept: (input: RequestPayloads[typeof REQUEST.MEETING_ACCEPT]['input']) =>
+      invoke(REQUEST.MEETING_ACCEPT, input),
+    dismiss: (input: RequestPayloads[typeof REQUEST.MEETING_DISMISS]['input']) =>
+      invoke(REQUEST.MEETING_DISMISS, input),
   },
   permissions: {
     requestMic: () => invoke(REQUEST.PERMISSIONS_REQUEST_MIC, {}),
     requestAudioCapture: () => invoke(REQUEST.PERMISSIONS_REQUEST_AUDIO_CAP, {}),
     requestAccessibility: () => invoke(REQUEST.PERMISSIONS_REQUEST_ACCESSIBILITY, {}),
-    requestNotifications: () => invoke(REQUEST.PERMISSIONS_REQUEST_NOTIFICATIONS, {}),
     read: (
       input: RequestPayloads[typeof REQUEST.PERMISSIONS_READ]['input'],
     ) => invoke(REQUEST.PERMISSIONS_READ, input),
@@ -165,6 +172,8 @@ const electronAPI = {
       subscribe(PUSH.HOTKEY_CAPTURE_KEY, cb),
     micDeviceLost: (cb: (e: PushPayloads[typeof PUSH.MIC_DEVICE_LOST]) => void) =>
       subscribe(PUSH.MIC_DEVICE_LOST, cb),
+    resumePrompt: (cb: (e: PushPayloads[typeof PUSH.RESUME_PROMPT]) => void) =>
+      subscribe(PUSH.RESUME_PROMPT, cb),
     authStateChanged: (cb: (e: PushPayloads[typeof PUSH.AUTH_STATE_CHANGED]) => void) =>
       subscribe(PUSH.AUTH_STATE_CHANGED, cb),
     summaryStateChanged: (cb: (e: PushPayloads[typeof PUSH.SUMMARY_STATE_CHANGED]) => void) =>

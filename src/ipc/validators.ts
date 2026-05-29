@@ -53,7 +53,6 @@ const permissionStateChanged = z.object({
   mic: permissionGrant,
   audioCapture: permissionGrant,
   accessibility: permissionGrant,
-  notifications: permissionGrant,
 });
 
 const micActivityEvent = z.object({
@@ -141,6 +140,9 @@ const recordingResumeFromDeviceLossInput = z.object({
   sessionId: z.string().min(1).max(64),
   deviceId: z.string().max(256).nullable(),
 });
+
+const resumePrompt = z.object({ sessionId: z.string().min(1).max(64) });
+const resumeAcceptInput = z.object({ sessionId: z.string().min(1).max(64) });
 
 // ─── Auth ────────────────────────────────────────────────────────────────────
 
@@ -246,6 +248,7 @@ export const PushSchemas = {
   [PUSH.HOTKEY_CHANGED]: hotkeyChanged,
   [PUSH.HOTKEY_CAPTURE_KEY]: hotkeyCaptureKey,
   [PUSH.MIC_DEVICE_LOST]: micDeviceLost,
+  [PUSH.RESUME_PROMPT]: resumePrompt,
   [PUSH.AUTH_STATE_CHANGED]: authStateChanged,
   [PUSH.SUMMARY_STATE_CHANGED]: summaryStateChanged,
   [PUSH.HUD_EDGE_ANCHOR]: z.object({
@@ -269,7 +272,13 @@ const startMeetingInput = z.object({ title: z.string().max(256).optional() });
 const startMeetingOutput = z.object({ sessionId: z.string().min(1).max(64) });
 const stopMeetingInput = z.object({ sessionId: z.string().min(1).max(64) });
 
-const permissionKind = z.enum(['mic', 'audioCapture', 'accessibility', 'notifications']);
+const meetingAcceptInput = z.object({ promptId: z.string().min(1).max(64) });
+const meetingDismissInput = z.object({
+  promptId: z.string().min(1).max(64),
+  reason: z.enum(['dismissed', 'timed_out']),
+});
+
+const permissionKind = z.enum(['mic', 'audioCapture', 'accessibility']);
 const permissionResult = z.object({ granted: z.boolean() });
 const permissionReadInput = z.object({ kind: permissionKind });
 const permissionReadOutput = z.object({
@@ -407,6 +416,7 @@ const hudSetVisualStateInput = z.object({
     'disconnected',
     'micPermission',
     'accessibilityRequired',
+    'resumeRecording',
     'copiedToast',
   ]),
 });
@@ -420,7 +430,6 @@ export const RequestSchemas = {
   [REQUEST.PERMISSIONS_REQUEST_MIC]: { input: empty, output: permissionResult },
   [REQUEST.PERMISSIONS_REQUEST_AUDIO_CAP]: { input: empty, output: permissionResult },
   [REQUEST.PERMISSIONS_REQUEST_ACCESSIBILITY]: { input: empty, output: permissionResult },
-  [REQUEST.PERMISSIONS_REQUEST_NOTIFICATIONS]: { input: empty, output: permissionResult },
   [REQUEST.PERMISSIONS_READ]: { input: permissionReadInput, output: permissionReadOutput },
   [REQUEST.PERMISSIONS_OPEN_SYSTEM_SETTINGS]: { input: openSystemSettingsInput, output: empty },
   [REQUEST.SETTINGS_GET]: { input: empty, output: settingsPayload },
@@ -466,6 +475,9 @@ export const RequestSchemas = {
   [REQUEST.SESSION_RETRY_SUMMARY]: { input: sessionRetrySummaryInput, output: empty },
   [REQUEST.SESSION_OPEN_SUMMARY]: { input: sessionOpenSummaryInput, output: empty },
   [REQUEST.REC_DICTATION_LIMIT_DISMISS]: { input: empty, output: empty },
+  [REQUEST.MEETING_ACCEPT]: { input: meetingAcceptInput, output: empty },
+  [REQUEST.MEETING_DISMISS]: { input: meetingDismissInput, output: empty },
+  [REQUEST.RESUME_ACCEPT]: { input: resumeAcceptInput, output: empty },
   [REQUEST.UPDATE_GET_STATE]: { input: empty, output: updateStateChanged },
   [REQUEST.UPDATE_CHECK_NOW]: { input: empty, output: empty },
   [REQUEST.UPDATE_QUIT_AND_INSTALL]: { input: empty, output: updateQuitAndInstallOutput },

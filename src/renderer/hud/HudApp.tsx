@@ -97,6 +97,14 @@ export function HudApp() {
    */
   const [accessibilityRequired, setAccessibilityRequired] = useState(false);
   /**
+   * Set when main pushes RESUME_PROMPT — a recording was paused by system
+   * sleep and the Mac has woken. HUD shows a "Resume recording?" banner with
+   * Resume / End. Resume starts a fresh meeting (via RESUME_ACCEPT); End and a
+   * 60 s timeout just clear it. Replaces the old "Resume recording?" system
+   * notification. `sessionId` is the paused session, echoed back on Resume.
+   */
+  const [resumePrompt, setResumePrompt] = useState<{ sessionId: string } | null>(null);
+  /**
    * Set when main pushes HUD_CLIPBOARD_TOAST — dictation text was written
    * to the clipboard but couldn't auto-paste (Accessibility denied or
    * native paste failed). Pill briefly becomes a "Copied to clipboard ✓"
@@ -258,6 +266,9 @@ export function HudApp() {
     const unsubAxLost = window.electronAPI.on.accessibilityLost((e) => {
       setAccessibilityRequired(!e.granted);
     });
+    const unsubResume = window.electronAPI.on.resumePrompt((e) => {
+      setResumePrompt({ sessionId: e.sessionId });
+    });
     const unsubClipboardToast = window.electronAPI.on.hudClipboardToast(() => {
       setCopiedToastVisible(true);
       // Restart the 2 s window if a second paste fires while the toast is
@@ -277,6 +288,7 @@ export function HudApp() {
       unsubAnchor();
       unsubMicPerm();
       unsubAxLost();
+      unsubResume();
       unsubClipboardToast();
       if (copiedToastTimerRef.current) {
         clearTimeout(copiedToastTimerRef.current);
@@ -284,6 +296,15 @@ export function HudApp() {
       }
     };
   }, []);
+
+  // Auto-dismiss the resume banner after 60 s of no decision — matches the
+  // old system notification's autoDismissMs. Resets whenever a fresh prompt
+  // arrives. End / Resume clear it earlier via setResumePrompt(null).
+  useEffect(() => {
+    if (!resumePrompt) return;
+    const t = setTimeout(() => setResumePrompt(null), 60_000);
+    return () => clearTimeout(t);
+  }, [resumePrompt]);
 
   // ─── Amplitude rolling buffer + audio-clock-driven timer ────────────────
   //
@@ -358,6 +379,7 @@ export function HudApp() {
     | 'accessibilityRequired'
     | 'dictationLimit'
     | 'disconnected'
+    | 'resumeRecording'
     | 'copiedToast'
     | 'hoverIdle'
     | 'busy'
@@ -382,8 +404,10 @@ export function HudApp() {
         ? 'dictationLimit'
         : deviceLost && !isRecording
           ? 'disconnected'
-          : isRecording
-            ? 'recording'
+          : resumePrompt && !isRecording
+            ? 'resumeRecording'
+            : isRecording
+              ? 'recording'
             : isBusy
               ? 'busy'
               : txState.kind === 'processing'
@@ -405,7 +429,8 @@ export function HudApp() {
     visual === 'dictationLimit' ||
     visual === 'disconnected' ||
     visual === 'micPermission' ||
-    visual === 'accessibilityRequired';
+    visual === 'accessibilityRequired' ||
+    visual === 'resumeRecording';
   // Capture notes + Home pop out on hover only when the pill is in a
   // user-driven idle/hoverIdle state. We explicitly suppress them while
   // the pill is showing a transient or working state — processing
@@ -491,6 +516,7 @@ export function HudApp() {
     // the banner. Idempotent but pointless; just no-op.
     if (micPermissionRequired) return;
     if (accessibilityRequired) return;
+    if (resumePrompt) return;
     if (recording === 'idle' && txState.kind === 'idle') {
       void window.electronAPI.recording.startDictation().catch(() => {});
     } else if (isRecording && mode === 'dictation') {
@@ -566,7 +592,9 @@ export function HudApp() {
                       ? 'Microphone permission required; open settings or dismiss'
                       : visual === 'accessibilityRequired'
                         ? 'Accessibility permission required; open settings to restore Fn dictation'
-                        : 'Start dictation'
+                        : visual === 'resumeRecording'
+                          ? 'Recording paused by sleep; resume or end'
+                          : 'Start dictation'
         }
         className={[
           // justify-center keeps single-child states (idle EQ glyph,
@@ -583,7 +611,8 @@ export function HudApp() {
           visual === 'disconnected' ||
           visual === 'dictationLimit' ||
           visual === 'micPermission' ||
-          visual === 'accessibilityRequired'
+          visual === 'accessibilityRequired' ||
+          visual === 'resumeRecording'
             ? 'px-6 py-4 items-stretch'
             : visual === 'recording'
               ? 'px-3'
@@ -689,6 +718,12 @@ export function HudApp() {
         )}
         {visual === 'accessibilityRequired' && (
           <AccessibilityBanner onDismiss={() => setAccessibilityRequired(false)} />
+        )}
+        {visual === 'resumeRecording' && resumePrompt && (
+          <ResumeBanner
+            sessionId={resumePrompt.sessionId}
+            onResolved={() => setResumePrompt(null)}
+          />
         )}
       </button>
       {/*
@@ -871,6 +906,7 @@ type PillVisual =
   | 'accessibilityRequired'
   | 'dictationLimit'
   | 'disconnected'
+  | 'resumeRecording'
   | 'copiedToast'
   | 'hoverIdle'
   | 'busy'
@@ -903,6 +939,8 @@ function pillWidth(v: PillVisual): number {
       return 400;
     case 'accessibilityRequired':
       return 400;
+    case 'resumeRecording':
+      return 400;
     case 'copiedToast':
       // Wide enough for icon + "Copied to clipboard" at 11px font; matches
       // FloatingHudWindow.VISUAL_BOUNDS.copiedToast.width so the bg pill
@@ -930,7 +968,8 @@ function pillHeight(v: PillVisual): number {
     v === 'disconnected' ||
     v === 'dictationLimit' ||
     v === 'micPermission' ||
-    v === 'accessibilityRequired'
+    v === 'accessibilityRequired' ||
+    v === 'resumeRecording'
   ) {
     return PILL_HEIGHT_FAILED;
   }
@@ -1331,6 +1370,82 @@ function AccessibilityBanner({ onDismiss }: { onDismiss: () => void }) {
           className="flex w-28 items-center justify-center gap-1 rounded-md border border-white/15 bg-white/5 px-2 py-1 text-[12px] font-medium text-white/85 hover:bg-white/10"
         >
           Dismiss
+        </button>
+      </span>
+    </span>
+  );
+}
+
+/**
+ * Resume banner: shown when main pushes RESUME_PROMPT — a recording was
+ * paused by system sleep and the Mac has woken. Two buttons:
+ *
+ *   Resume — starts a fresh meeting recording (RESUME_ACCEPT echoes the paused
+ *            session id back so main can title it). Mirrors the old "Resume"
+ *            action on the sleep system notification.
+ *   End    — clears the banner; no main-side action (the paused session is
+ *            left for recovery, exactly as the old "End" action did).
+ *
+ * A 60 s timeout in HudApp also clears the banner (matches the old
+ * autoDismissMs). Single-line headline + sub-line, same shape as the other
+ * action banners.
+ */
+function ResumeBanner({
+  sessionId,
+  onResolved,
+}: {
+  sessionId: string;
+  onResolved: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const onResume: React.MouseEventHandler<HTMLButtonElement> = (e) => {
+    e.stopPropagation();
+    if (busy) return;
+    setBusy(true);
+    void window.electronAPI.recording
+      .resumeAccept({ sessionId })
+      .catch(() => {})
+      .finally(() => {
+        setBusy(false);
+        onResolved();
+      });
+  };
+  const onEnd: React.MouseEventHandler<HTMLButtonElement> = (e) => {
+    e.stopPropagation();
+    onResolved();
+  };
+  return (
+    <span className="flex h-full w-full items-center justify-center gap-2">
+      <span className="flex min-w-0 flex-1 flex-col justify-center gap-1">
+        <span className="flex items-center gap-2">
+          <Mic className="h-4 w-4 shrink-0 text-white/80" strokeWidth={2.25} />
+          <span className="font-serif text-[16px] font-semibold leading-tight text-white">
+            Recording paused
+          </span>
+        </span>
+        <span
+          className="block text-left text-[13px] leading-snug text-white/75"
+          style={{ paddingLeft: 24, textWrap: 'balance' }}
+        >
+          Paused when your Mac slept. Resume recording?
+        </span>
+      </span>
+      <span className="flex shrink-0 flex-col justify-center gap-1.5">
+        <button
+          type="button"
+          onClick={onEnd}
+          disabled={busy}
+          className="flex w-20 items-center justify-center gap-1 rounded-md border border-white/15 bg-white/5 px-2 py-1 text-[12px] font-medium text-white/85 hover:bg-white/10 disabled:opacity-60"
+        >
+          End
+        </button>
+        <button
+          type="button"
+          onClick={onResume}
+          disabled={busy}
+          className="flex w-20 items-center justify-center gap-1 rounded-md border border-emerald-700/70 bg-emerald-900/40 px-2 py-1 text-[12px] font-medium text-emerald-100 hover:bg-emerald-900/60 disabled:opacity-60"
+        >
+          Resume
         </button>
       </span>
     </span>
