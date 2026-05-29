@@ -10,7 +10,7 @@
  * app falls back to no meeting auto-detect rather than failing to start.
  */
 
-import type { IMicActivityMonitor } from '../IMicActivityMonitor';
+import type { IMicActivityMonitor, MicCaptureSource } from '../IMicActivityMonitor';
 
 interface NativeMicMonitor {
   start(): void;
@@ -18,16 +18,20 @@ interface NativeMicMonitor {
   on(event: 'started' | 'stopped', cb: () => void): () => void;
 }
 
+interface NativeAddon {
+  micMonitor: () => NativeMicMonitor;
+  inputCaptureSource?: () => MicCaptureSource | null;
+}
+
 export class DarwinMicActivityMonitor implements IMicActivityMonitor {
   private readonly inner: NativeMicMonitor;
+  private readonly native: NativeAddon;
 
   /** Construct over the addon's `micMonitor()` factory. */
   constructor() {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const native = require('@twinmind/coreaudio-darwin') as {
-      micMonitor: () => NativeMicMonitor;
-    };
-    this.inner = native.micMonitor();
+    this.native = require('@twinmind/coreaudio-darwin') as NativeAddon;
+    this.inner = this.native.micMonitor();
   }
 
   start(): void {
@@ -44,5 +48,15 @@ export class DarwinMicActivityMonitor implements IMicActivityMonitor {
 
   onMicStopped(cb: () => void): () => void {
     return this.inner.on('stopped', cb);
+  }
+
+  /** Which process is currently capturing the mic; null if unresolved. */
+  currentSource(): MicCaptureSource | null {
+    if (typeof this.native.inputCaptureSource !== 'function') return null;
+    try {
+      return this.native.inputCaptureSource();
+    } catch {
+      return null;
+    }
   }
 }

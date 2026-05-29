@@ -22,6 +22,37 @@ const AUTO_DISMISS_MS = 60_000;
 interface Prompt {
   readonly promptId: string;
   readonly suggestedTitle?: string;
+  readonly sourceName: string | null;
+  readonly sourceBundleId: string | null;
+}
+
+/**
+ * Prettify known apps whose `localizedName` reads awkwardly (Zoom's is
+ * "zoom.us"). Anything not here falls back to the OS-provided name. Browsers
+ * resolve to the browser, not the web-meeting service (e.g. a Google Meet call
+ * in Chrome shows "Chrome") — that's a platform limitation, not a bug.
+ */
+const PLATFORM_NAMES: Record<string, string> = {
+  'us.zoom.xos': 'Zoom',
+  'com.google.Chrome': 'Chrome',
+  'com.google.Chrome.beta': 'Chrome',
+  'com.microsoft.edgemac': 'Edge',
+  'com.apple.Safari': 'Safari',
+  'company.thebrowser.Browser': 'Arc',
+  'com.microsoft.teams': 'Microsoft Teams',
+  'com.microsoft.teams2': 'Microsoft Teams',
+  'com.tinyspeck.slackmacgap': 'Slack',
+  'com.hnc.Discord': 'Discord',
+  'com.apple.FaceTime': 'FaceTime',
+  'com.cisco.webexmeetingsapp': 'Webex',
+};
+
+/** Display label for the capturing app, or null when unknown. */
+function platformLabel(p: Prompt): string | null {
+  if (p.sourceBundleId && PLATFORM_NAMES[p.sourceBundleId]) {
+    return PLATFORM_NAMES[p.sourceBundleId]!;
+  }
+  return p.sourceName ?? null;
 }
 
 export function NotifyApp() {
@@ -39,7 +70,12 @@ export function NotifyApp() {
   useEffect(() => {
     const unsub = window.electronAPI.on.meetingDetected((e) => {
       setBusy(false);
-      setPrompt({ promptId: e.promptId, suggestedTitle: e.suggestedTitle });
+      setPrompt({
+        promptId: e.promptId,
+        suggestedTitle: e.suggestedTitle,
+        sourceName: e.sourceName ?? null,
+        sourceBundleId: e.sourceBundleId ?? null,
+      });
       clearTimer();
       timerRef.current = setTimeout(() => {
         // Time-out: tell main so it records the outcome + hides the window.
@@ -78,6 +114,8 @@ export function NotifyApp() {
       .finally(() => setPrompt(null));
   };
 
+  const label = platformLabel(prompt);
+
   return (
     <div className="flex h-full w-full items-start justify-end p-2">
       <div
@@ -89,7 +127,7 @@ export function NotifyApp() {
         </div>
         <div className="min-w-0 flex-1">
           <div className="truncate text-[13px] font-semibold leading-tight text-white">
-            Recording detected
+            {label ? `Recording detected on ${label}` : 'Recording detected'}
           </div>
           <div className="truncate text-[12px] leading-snug text-white/65">
             Start a meeting note?

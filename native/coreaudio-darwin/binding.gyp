@@ -10,7 +10,8 @@
         "src/GlobeKey.mm",
         "src/Paste.mm",
         "src/FnUsageType.mm",
-        "src/TccAudioCapture.mm"
+        "src/TccAudioCapture.mm",
+        "src/InputCaptureSource.mm"
       ],
       "include_dirs": [
         "<!(node -p \"require('node-addon-api').include_dir\")"
@@ -30,7 +31,8 @@
               "-framework", "CoreAudio",
               "-framework", "AudioToolbox",
               "-framework", "ApplicationServices",
-              "-framework", "Foundation"
+              "-framework", "Foundation",
+              "-framework", "AppKit"
             ]
           }
         }],

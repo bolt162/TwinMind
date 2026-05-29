@@ -17,6 +17,7 @@ extern Napi::Object InitGlobeKey(Napi::Env env, Napi::Object exports);
 extern Napi::Object InitPaste(Napi::Env env, Napi::Object exports);
 extern Napi::Object InitFnUsageType(Napi::Env env, Napi::Object exports);
 extern Napi::Object InitTccAudioCapture(Napi::Env env, Napi::Object exports);
+extern Napi::Object InitInputCaptureSource(Napi::Env env, Napi::Object exports);
 
 static Napi::Object Init(Napi::Env env, Napi::Object exports) {
   InitMicCapture(env, exports);
@@ -26,6 +27,7 @@ static Napi::Object Init(Napi::Env env, Napi::Object exports) {
   InitPaste(env, exports);
   InitFnUsageType(env, exports);
   InitTccAudioCapture(env, exports);
+  InitInputCaptureSource(env, exports);
   return exports;
 }
 

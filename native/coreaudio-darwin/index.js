@@ -285,6 +285,28 @@ function audioCaptureRequest() {
   }
 }
 
+/**
+ * Identify the process currently capturing the default-input mic (for the
+ * meeting-detection notification's "Recording detected on <app>" label).
+ * Returns { pid, bundleId, name } or null. Synchronous, side-effect-free,
+ * never throws. null whenever the source can't be resolved (older macOS,
+ * audio-capture not granted, nobody capturing) — caller shows a generic label.
+ */
+function inputCaptureSource() {
+  if (typeof native.inputCaptureSource !== 'function') return null;
+  try {
+    const v = native.inputCaptureSource();
+    if (!v || typeof v !== 'object') return null;
+    return {
+      pid: typeof v.pid === 'number' ? v.pid : null,
+      bundleId: typeof v.bundleId === 'string' ? v.bundleId : null,
+      name: typeof v.name === 'string' ? v.name : null,
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
 module.exports = {
   micCapture,
   micMonitor,
@@ -295,4 +317,5 @@ module.exports = {
   fnUsageType,
   audioCapturePreflight,
   audioCaptureRequest,
+  inputCaptureSource,
 };

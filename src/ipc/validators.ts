@@ -63,6 +63,8 @@ const micActivityEvent = z.object({
 const meetingDetected = z.object({
   promptId: z.string().min(1).max(64),
   suggestedTitle: z.string().max(256).optional(),
+  sourceName: z.string().max(256).nullable().optional(),
+  sourceBundleId: z.string().max(256).nullable().optional(),
 });
 
 const amplitudeSample = z.object({

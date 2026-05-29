@@ -44,6 +44,11 @@ export interface MeetingDetectedEvent {
   readonly promptId: string;
   /** Wall-clock ms at which the mic first qualified (after debounce). */
   readonly qualifiedAt: number;
+  /** Friendly name of the app on the mic ("Zoom", "Google Chrome"); null if
+   *  unresolved. Drives the notification's "Recording detected on <app>". */
+  readonly sourceName: string | null;
+  /** App bundle id of the capturing app; null if unresolved. */
+  readonly sourceBundleId: string | null;
 }
 
 export type MeetingPromptOutcome = 'accepted' | 'dismissed' | 'timed_out';
@@ -228,18 +233,29 @@ export class MeetingDetectionService {
       return;
     }
 
+    // Resolve which app is on the mic (best-effort) so the notification can
+    // say "Recording detected on <app>". null when unresolved → generic copy.
+    const source = this.deps.monitor.currentSource?.() ?? null;
+
     const promptId = randomUUID();
     this.currentMeetingPrompted = true;
     this.deps.store.recordMicActivityEvent({
       occurred_at: now,
       state: 'notified',
+      source_pid: source?.pid ?? null,
+      source_bundle: source?.bundleId ?? null,
       meta: JSON.stringify({ promptId }),
     });
     this.emitter.emit('meeting_detected', {
       promptId,
       qualifiedAt: this.micStartedAt,
+      sourceName: source?.name ?? null,
+      sourceBundleId: source?.bundleId ?? null,
     } satisfies MeetingDetectedEvent);
-    this.logger.info('meeting detected', { promptId });
+    this.logger.info('meeting detected', {
+      promptId,
+      sourceBundle: source?.bundleId ?? null,
+    });
   }
 
   private recordSuppressed(reason: string, at: number): void {

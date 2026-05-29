@@ -208,6 +208,11 @@ export interface MicActivityEvent {
 export interface MeetingDetected {
   readonly promptId: string;
   readonly suggestedTitle?: string;
+  /** Friendly name of the app on the mic ("Zoom", "Chrome"); null/absent if
+   *  unresolved. Drives the toast's "Recording detected on <app>". */
+  readonly sourceName?: string | null;
+  /** App bundle id of the capturing app; used to prettify the display name. */
+  readonly sourceBundleId?: string | null;
 }
 
 /** Live HUD meter sample. Streamed at ~10 Hz while recording. */

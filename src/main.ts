@@ -1353,6 +1353,8 @@ function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
         try {
           bridge.broadcast(notifyWindow.webContents(), PUSH.MEETING_DETECTED, {
             promptId: evt.promptId,
+            sourceName: evt.sourceName,
+            sourceBundleId: evt.sourceBundleId,
           });
           c.analytics.track('meeting_notification_shown', { trigger: 'mic_activity' });
         } catch (err) {

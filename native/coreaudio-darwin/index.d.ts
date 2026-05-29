@@ -110,3 +110,17 @@ export declare function audioCapturePreflight(): AudioCaptureGrant;
  * 'authorized' | 'denied' | 'unavailable'.
  */
 export declare function audioCaptureRequest(): Promise<'authorized' | 'denied' | 'unavailable'>;
+
+/**
+ * The process currently capturing the default-input microphone, or null.
+ * macOS 14.2+ Core Audio process objects; resolves a friendly name via
+ * NSRunningApplication. Native apps resolve exactly; a browser meeting
+ * resolves to the browser. null when unavailable / not granted / nobody
+ * capturing. Synchronous, side-effect-free, never throws.
+ */
+export interface InputCaptureSource {
+  readonly pid: number | null;
+  readonly bundleId: string | null;
+  readonly name: string | null;
+}
+export declare function inputCaptureSource(): InputCaptureSource | null;
