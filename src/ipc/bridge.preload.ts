@@ -62,6 +62,13 @@ const electronAPI = {
     dismiss: (input: RequestPayloads[typeof REQUEST.MEETING_DISMISS]['input']) =>
       invoke(REQUEST.MEETING_DISMISS, input),
   },
+  calendar: {
+    join: (input: RequestPayloads[typeof REQUEST.CALENDAR_REMINDER_JOIN]['input']) =>
+      invoke(REQUEST.CALENDAR_REMINDER_JOIN, input),
+    dismiss: (input: RequestPayloads[typeof REQUEST.CALENDAR_REMINDER_DISMISS]['input']) =>
+      invoke(REQUEST.CALENDAR_REMINDER_DISMISS, input),
+    refresh: () => invoke(REQUEST.CALENDAR_REFRESH, {}),
+  },
   permissions: {
     requestMic: () => invoke(REQUEST.PERMISSIONS_REQUEST_MIC, {}),
     requestAudioCapture: () => invoke(REQUEST.PERMISSIONS_REQUEST_AUDIO_CAP, {}),
@@ -157,8 +164,8 @@ const electronAPI = {
     ) => subscribe(PUSH.PERMISSION_STATE, cb),
     micActivityEvent: (cb: (e: PushPayloads[typeof PUSH.MIC_ACTIVITY]) => void) =>
       subscribe(PUSH.MIC_ACTIVITY, cb),
-    meetingDetected: (cb: (e: PushPayloads[typeof PUSH.MEETING_DETECTED]) => void) =>
-      subscribe(PUSH.MEETING_DETECTED, cb),
+    notificationsState: (cb: (e: PushPayloads[typeof PUSH.NOTIFICATIONS_STATE]) => void) =>
+      subscribe(PUSH.NOTIFICATIONS_STATE, cb),
     amplitudeSample: (cb: (e: PushPayloads[typeof PUSH.AMPLITUDE_SAMPLE]) => void) =>
       subscribe(PUSH.AMPLITUDE_SAMPLE, cb),
     transcriptionUiState: (

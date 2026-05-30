@@ -20,7 +20,14 @@ export const PUSH = {
   QUEUE_STATUS: 'queue_status_changed',
   PERMISSION_STATE: 'permission_state_changed',
   MIC_ACTIVITY: 'mic_activity_event',
-  MEETING_DETECTED: 'meeting_detected',
+  /**
+   * Snapshot of the in-app notification stack (top-right toast window). Carries
+   * every active card — meeting-detection prompts AND calendar reminders —
+   * so the notify renderer is a pure presenter and the two coexist/stack.
+   * Main owns card lifecycle (add/remove/auto-dismiss) and re-broadcasts the
+   * full snapshot on every change. Replaces the old single MEETING_DETECTED push.
+   */
+  NOTIFICATIONS_STATE: 'notifications_state',
   AMPLITUDE_SAMPLE: 'amplitude_sample',
   TRANSCRIPTION_UI_STATE: 'transcription_ui_state',
   NAVIGATE_TAB: 'navigate_tab',
@@ -142,6 +149,16 @@ export const REQUEST = {
    */
   MEETING_DISMISS: 'meeting.dismiss',
   /**
+   * Sent when the user clicks "Join Meeting" on a calendar reminder card. Main
+   * opens the meeting link in the browser and (gated) starts a TwinMind
+   * meeting recording, then removes the card.
+   */
+  CALENDAR_REMINDER_JOIN: 'calendar.reminderJoin',
+  /** Sent when the user dismisses a calendar reminder card. Main removes it. */
+  CALENDAR_REMINDER_DISMISS: 'calendar.reminderDismiss',
+  /** Manual "refresh calendar now" trigger (Settings). Bypasses the cooldown. */
+  CALENDAR_REFRESH: 'calendar.refresh',
+  /**
    * Sent from the HUD's resume banner when the user clicks "Resume" after a
    * sleep-induced pause. Main starts a fresh meeting recording (titled from
    * the paused session). The banner's End / timeout path needs no IPC — it
@@ -205,14 +222,41 @@ export interface MicActivityEvent {
   readonly occurredAt: number;
 }
 
-export interface MeetingDetected {
-  readonly promptId: string;
-  readonly suggestedTitle?: string;
-  /** Friendly name of the app on the mic ("Zoom", "Chrome"); null/absent if
-   *  unresolved. Drives the toast's "Recording detected on <app>". */
-  readonly sourceName?: string | null;
-  /** App bundle id of the capturing app; used to prettify the display name. */
-  readonly sourceBundleId?: string | null;
+/** Meeting platform for a calendar reminder's resolved link. */
+export type NotifyMeetingPlatform = 'google_meet' | 'zoom' | 'teams' | 'webex' | 'other';
+
+/**
+ * One card in the notification stack. Discriminated on `kind`. `id` is the
+ * stable per-card identity main uses for add/remove (`md:<promptId>` for
+ * meeting-detection, `cal:<eventId>` for calendar reminders).
+ */
+export type NotifyCard =
+  | {
+      readonly kind: 'meeting_detected';
+      readonly id: string;
+      readonly promptId: string;
+      /** Friendly name of the app on the mic ("Zoom", "Chrome"); null if unresolved. */
+      readonly sourceName: string | null;
+      /** App bundle id of the capturing app; used to prettify the display name. */
+      readonly sourceBundleId: string | null;
+    }
+  | {
+      readonly kind: 'calendar_reminder';
+      readonly id: string;
+      readonly eventId: string;
+      readonly title: string;
+      /** Event start, epoch-ms. Renderer formats the start–end time range. */
+      readonly startMs: number;
+      /** Event end, epoch-ms. Pairs with startMs for the "5:30PM - 6:00PM" line. */
+      readonly endMs: number;
+      /** Resolved join URL; null → no "Join Meeting" button. */
+      readonly meetUrl: string | null;
+      readonly platform: NotifyMeetingPlatform | null;
+    };
+
+/** Snapshot of the whole notification stack (capped to a few cards in main). */
+export interface NotificationsState {
+  readonly cards: ReadonlyArray<NotifyCard>;
 }
 
 /** Live HUD meter sample. Streamed at ~10 Hz while recording. */
@@ -437,6 +481,13 @@ export interface MeetingAcceptInput {
 export interface MeetingDismissInput {
   readonly promptId: string;
   readonly reason: MeetingDismissReason;
+}
+
+export interface CalendarReminderJoinInput {
+  readonly eventId: string;
+}
+export interface CalendarReminderDismissInput {
+  readonly eventId: string;
 }
 
 export interface ResumeAcceptInput {
@@ -741,7 +792,7 @@ export interface PushPayloads {
   [PUSH.QUEUE_STATUS]: QueueStatusChanged;
   [PUSH.PERMISSION_STATE]: PermissionStateChanged;
   [PUSH.MIC_ACTIVITY]: MicActivityEvent;
-  [PUSH.MEETING_DETECTED]: MeetingDetected;
+  [PUSH.NOTIFICATIONS_STATE]: NotificationsState;
   [PUSH.AMPLITUDE_SAMPLE]: AmplitudeSample;
   [PUSH.TRANSCRIPTION_UI_STATE]: TranscriptionUiState;
   [PUSH.NAVIGATE_TAB]: NavigateTab;
@@ -843,6 +894,9 @@ export interface RequestPayloads {
   [REQUEST.REC_DICTATION_LIMIT_DISMISS]: { input: Empty; output: Empty };
   [REQUEST.MEETING_ACCEPT]: { input: MeetingAcceptInput; output: Empty };
   [REQUEST.MEETING_DISMISS]: { input: MeetingDismissInput; output: Empty };
+  [REQUEST.CALENDAR_REMINDER_JOIN]: { input: CalendarReminderJoinInput; output: Empty };
+  [REQUEST.CALENDAR_REMINDER_DISMISS]: { input: CalendarReminderDismissInput; output: Empty };
+  [REQUEST.CALENDAR_REFRESH]: { input: Empty; output: Empty };
   [REQUEST.RESUME_ACCEPT]: { input: ResumeAcceptInput; output: Empty };
   [REQUEST.UPDATE_GET_STATE]: { input: Empty; output: UpdateStateChanged };
   [REQUEST.UPDATE_CHECK_NOW]: { input: Empty; output: Empty };

@@ -4,12 +4,13 @@
  *
  * This is a SEPARATE surface from the floating HUD. The HUD owns recording
  * affordances (dictate/meeting pill, recording/processing/failed/permission
- * banners); this window owns transient, OS-notification-style alerts. Today it
- * carries exactly one alert type — the meeting-detection prompt ("Recording
- * detected — Start a meeting note?") that used to be a macOS system
- * notification. Keeping it as its own window means in-app notifications never
- * depend on the macOS notification permission (which proved fragile) and can
- * grow to stack multiple alerts later without entangling the HUD.
+ * banners); this window owns transient, OS-notification-style alerts. It hosts
+ * a STACK of cards (driven by NotificationCenter): meeting-detection prompts
+ * ("Recording detected — Start a meeting note?") and calendar reminders
+ * ("Meeting starting soon — Join"). The window resizes to fit the live card
+ * count (see `showWithHeight`). Keeping it as its own window means in-app
+ * notifications never depend on the macOS notification permission (which proved
+ * fragile) and the cards stack without entangling the HUD.
  *
  * Behavior mirrors FloatingHudWindow's window setup: frameless, transparent,
  * non-activating macOS `panel` so clicking the card never steals focus from
@@ -24,12 +25,13 @@
  */
 
 import { BrowserWindow, screen, type WebContents } from 'electron';
+import { NOTIFICATION_WINDOW_WIDTH_PX, notificationWindowHeight } from '@ipc/notificationLayout';
 
-// Sized for the toast card (380 × 104) plus the 8 px transparent inset the
-// renderer pads with (`p-2`). Tall/wide enough for icon + two text lines +
-// Dismiss/Start buttons in one row.
-const CARD_WIDTH = 380;
-const CARD_HEIGHT = 104;
+// Window width is the shared single source of truth (card + transparent pad),
+// kept in lockstep with the renderer's card CSS via `@ipc/notificationLayout`.
+const CARD_WIDTH = NOTIFICATION_WINDOW_WIDTH_PX;
+// Initial height = one card's worth; grows as cards stack (see showWithHeight).
+const CARD_HEIGHT = notificationWindowHeight(1);
 // Gap from the workArea's top-right corner — below the menu bar, clear of the
 // screen edge. Matches the inset macOS uses for its own notifications.
 const MARGIN = 16;
@@ -43,6 +45,8 @@ const ALWAYS_ON_TOP_OFFSET = 2;
 
 export class NotificationWindow {
   private readonly win: BrowserWindow;
+  /** Current window height; grows as cards stack. Reset on each reveal. */
+  private currentHeight = CARD_HEIGHT;
 
   constructor(preloadPath: string, htmlPath: string, devUrl?: string) {
     this.win = new BrowserWindow({
@@ -101,12 +105,13 @@ export class NotificationWindow {
   }
 
   /**
-   * Reveal the toast for a detected meeting. Main pushes MEETING_DETECTED to
-   * the renderer separately (so the card knows the promptId); this just places
-   * the window top-right on the cursor's display and shows it.
+   * Reveal the toast window, sized to `windowHeightPx`, pinned top-right on the
+   * cursor's display. The NotificationCenter computes the height from the
+   * number of stacked cards and pushes the card snapshot separately.
    */
-  show(): void {
+  showWithHeight(windowHeightPx: number): void {
     if (this.win.isDestroyed()) return;
+    this.currentHeight = Math.max(CARD_HEIGHT, Math.round(windowHeightPx));
     this.placeTopRight();
     // Re-assert the level on every reveal — cheap insurance in case anything
     // reset it, and it re-orders us front at the high level when the toast
@@ -134,7 +139,7 @@ export class NotificationWindow {
       x: x + width - CARD_WIDTH - MARGIN,
       y: y + MARGIN,
       width: CARD_WIDTH,
-      height: CARD_HEIGHT,
+      height: this.currentHeight,
     });
   }
 }

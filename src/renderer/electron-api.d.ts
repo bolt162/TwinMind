@@ -29,6 +29,15 @@ declare global {
           input: RequestPayloads['meeting.dismiss']['input'],
         ): Promise<Record<string, never>>;
       };
+      readonly calendar: {
+        join(
+          input: RequestPayloads['calendar.reminderJoin']['input'],
+        ): Promise<Record<string, never>>;
+        dismiss(
+          input: RequestPayloads['calendar.reminderDismiss']['input'],
+        ): Promise<Record<string, never>>;
+        refresh(): Promise<Record<string, never>>;
+      };
       readonly permissions: {
         requestMic(): Promise<{ granted: boolean }>;
         requestAudioCapture(): Promise<{ granted: boolean }>;
@@ -133,8 +142,8 @@ declare global {
         micActivityEvent(
           cb: (e: PushPayloads['mic_activity_event']) => void,
         ): () => void;
-        meetingDetected(
-          cb: (e: PushPayloads['meeting_detected']) => void,
+        notificationsState(
+          cb: (e: PushPayloads['notifications_state']) => void,
         ): () => void;
         amplitudeSample(
           cb: (e: PushPayloads['amplitude_sample']) => void,

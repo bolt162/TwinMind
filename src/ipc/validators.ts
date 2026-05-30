@@ -60,11 +60,31 @@ const micActivityEvent = z.object({
   occurredAt: z.number().int().nonnegative(),
 });
 
-const meetingDetected = z.object({
-  promptId: z.string().min(1).max(64),
-  suggestedTitle: z.string().max(256).optional(),
-  sourceName: z.string().max(256).nullable().optional(),
-  sourceBundleId: z.string().max(256).nullable().optional(),
+const notifyMeetingPlatform = z.enum(['google_meet', 'zoom', 'teams', 'webex', 'other']);
+
+const notifyCard = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('meeting_detected'),
+    id: z.string().min(1).max(96),
+    promptId: z.string().min(1).max(64),
+    sourceName: z.string().max(256).nullable(),
+    sourceBundleId: z.string().max(256).nullable(),
+  }),
+  z.object({
+    kind: z.literal('calendar_reminder'),
+    id: z.string().min(1).max(320),
+    eventId: z.string().min(1).max(256),
+    title: z.string().max(512),
+    startMs: z.number().int().nonnegative(),
+    endMs: z.number().int().nonnegative(),
+    meetUrl: z.string().max(2048).nullable(),
+    platform: notifyMeetingPlatform.nullable(),
+  }),
+]);
+
+const notificationsState = z.object({
+  // Capped well above main's 3-card display cap — defensive upper bound only.
+  cards: z.array(notifyCard).max(16),
 });
 
 const amplitudeSample = z.object({
@@ -243,7 +263,7 @@ export const PushSchemas = {
   [PUSH.QUEUE_STATUS]: queueStatusChanged,
   [PUSH.PERMISSION_STATE]: permissionStateChanged,
   [PUSH.MIC_ACTIVITY]: micActivityEvent,
-  [PUSH.MEETING_DETECTED]: meetingDetected,
+  [PUSH.NOTIFICATIONS_STATE]: notificationsState,
   [PUSH.AMPLITUDE_SAMPLE]: amplitudeSample,
   [PUSH.TRANSCRIPTION_UI_STATE]: transcriptionUiState,
   [PUSH.NAVIGATE_TAB]: navigateTab,
@@ -279,6 +299,9 @@ const meetingDismissInput = z.object({
   promptId: z.string().min(1).max(64),
   reason: z.enum(['dismissed', 'timed_out']),
 });
+
+const calendarReminderJoinInput = z.object({ eventId: z.string().min(1).max(256) });
+const calendarReminderDismissInput = z.object({ eventId: z.string().min(1).max(256) });
 
 const permissionKind = z.enum(['mic', 'audioCapture', 'accessibility']);
 const permissionResult = z.object({ granted: z.boolean() });
@@ -479,6 +502,9 @@ export const RequestSchemas = {
   [REQUEST.REC_DICTATION_LIMIT_DISMISS]: { input: empty, output: empty },
   [REQUEST.MEETING_ACCEPT]: { input: meetingAcceptInput, output: empty },
   [REQUEST.MEETING_DISMISS]: { input: meetingDismissInput, output: empty },
+  [REQUEST.CALENDAR_REMINDER_JOIN]: { input: calendarReminderJoinInput, output: empty },
+  [REQUEST.CALENDAR_REMINDER_DISMISS]: { input: calendarReminderDismissInput, output: empty },
+  [REQUEST.CALENDAR_REFRESH]: { input: empty, output: empty },
   [REQUEST.RESUME_ACCEPT]: { input: resumeAcceptInput, output: empty },
   [REQUEST.UPDATE_GET_STATE]: { input: empty, output: updateStateChanged },
   [REQUEST.UPDATE_CHECK_NOW]: { input: empty, output: empty },

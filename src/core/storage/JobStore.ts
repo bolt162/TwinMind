@@ -110,6 +110,19 @@ export interface MicActivityRow {
   meta: string | null;
 }
 
+export interface CalendarEventRow {
+  event_id: string;
+  title: string;
+  start_ms: number;
+  end_ms: number;
+  status: string | null;
+  meet_url: string | null;
+  platform: string | null;
+  event_url: string | null;
+  raw_json: string | null;
+  updated_at: number;
+}
+
 // ─── Input shapes ────────────────────────────────────────────────────────────
 
 export interface NewSessionInput {
@@ -146,6 +159,19 @@ export interface TranscriptInput {
   confidence: number | null;
   /** See TranscriptRow.clock_time_ms — null for VAD-skipped / mock provider. */
   clock_time_ms: number | null;
+}
+
+/** Upsert shape for a cached calendar event (see migration 0006). */
+export interface CalendarEventInput {
+  event_id: string;
+  title: string;
+  start_ms: number;
+  end_ms: number;
+  status: string | null;
+  meet_url: string | null;
+  platform: string | null;
+  event_url: string | null;
+  raw_json: string | null;
 }
 
 // ─── Errors ──────────────────────────────────────────────────────────────────
@@ -510,6 +536,7 @@ export class JobStore {
       this.db.prepare(`DELETE FROM chunks`).run();
       this.db.prepare(`DELETE FROM sessions`).run();
       this.db.prepare(`DELETE FROM mic_activity_events`).run();
+      this.db.prepare(`DELETE FROM calendar_events`).run();
       this.db.prepare(`DELETE FROM kv`).run();
     }).immediate();
   }
@@ -823,6 +850,60 @@ export class JobStore {
   /** Delete a key if present; no-op otherwise. */
   deleteKv(k: string): void {
     this.stmts.deleteKv.run({ k });
+  }
+
+  // ─── Calendar events (local cache; reconciled per successful fetch) ─────────
+
+  /** All cached calendar events, soonest first. */
+  listCalendarEvents(): CalendarEventRow[] {
+    return this.stmts.listCalendarEvents.all() as CalendarEventRow[];
+  }
+
+  /**
+   * Reconcile the cache to `events` (the latest successful fetch's relevant
+   * set): upsert every event, then delete any cached row whose id is NOT in
+   * the new set — that's how cancellations / out-of-window slides propagate.
+   * Runs in one transaction. Returns the rows that were deleted so the caller
+   * can dismiss any live reminder cards for them.
+   */
+  reconcileCalendarEvents(events: ReadonlyArray<CalendarEventInput>): { deleted: CalendarEventRow[] } {
+    const now = this.clock.now();
+    const tx = this.db.transaction((rows: ReadonlyArray<CalendarEventInput>) => {
+      const keep = new Set(rows.map((r) => r.event_id));
+      const existing = this.stmts.listCalendarEvents.all() as CalendarEventRow[];
+      const deleted = existing.filter((r) => !keep.has(r.event_id));
+      for (const r of deleted) this.stmts.deleteCalendarEvent.run({ event_id: r.event_id });
+      for (const r of rows) {
+        this.stmts.upsertCalendarEvent.run({
+          event_id: r.event_id,
+          title: r.title,
+          start_ms: r.start_ms,
+          end_ms: r.end_ms,
+          status: r.status,
+          meet_url: r.meet_url,
+          platform: r.platform,
+          event_url: r.event_url,
+          raw_json: r.raw_json,
+          updated_at: now,
+        });
+      }
+      return deleted;
+    });
+    return { deleted: tx.immediate(events) as CalendarEventRow[] };
+  }
+
+  /**
+   * Delete cached events whose start is strictly before `beforeMs` (i.e. past).
+   * Used by the sync ticker to prune started/over events between fetches.
+   * Returns the deleted rows.
+   */
+  deleteCalendarEventsStartedBefore(beforeMs: number): CalendarEventRow[] {
+    const tx = this.db.transaction((cutoff: number) => {
+      const stale = this.stmts.listCalendarEventsStartedBefore.all({ cutoff }) as CalendarEventRow[];
+      for (const r of stale) this.stmts.deleteCalendarEvent.run({ event_id: r.event_id });
+      return stale;
+    });
+    return tx.immediate(beforeMs) as CalendarEventRow[];
   }
 
   // ─── Internals ────────────────────────────────────────────────────────────
@@ -1173,6 +1254,23 @@ export class JobStore {
         ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at
       `),
       deleteKv: this.db.prepare(`DELETE FROM kv WHERE k=@k`),
+
+      // ── calendar_events ──
+      upsertCalendarEvent: this.db.prepare(`
+        INSERT INTO calendar_events
+          (event_id, title, start_ms, end_ms, status, meet_url, platform, event_url, raw_json, updated_at)
+        VALUES
+          (@event_id, @title, @start_ms, @end_ms, @status, @meet_url, @platform, @event_url, @raw_json, @updated_at)
+        ON CONFLICT(event_id) DO UPDATE SET
+          title=excluded.title, start_ms=excluded.start_ms, end_ms=excluded.end_ms,
+          status=excluded.status, meet_url=excluded.meet_url, platform=excluded.platform,
+          event_url=excluded.event_url, raw_json=excluded.raw_json, updated_at=excluded.updated_at
+      `),
+      listCalendarEvents: this.db.prepare(`SELECT * FROM calendar_events ORDER BY start_ms ASC`),
+      listCalendarEventsStartedBefore: this.db.prepare(
+        `SELECT * FROM calendar_events WHERE start_ms < @cutoff`,
+      ),
+      deleteCalendarEvent: this.db.prepare(`DELETE FROM calendar_events WHERE event_id=@event_id`),
     };
   }
 }

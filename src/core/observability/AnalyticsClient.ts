@@ -29,6 +29,8 @@ export type AnalyticsEvent =
   | 'meeting_notification_failed'
   | 'meeting_notification_outcome'
   | 'meeting_detection_suppressed'
+  | 'calendar_notification_shown'
+  | 'calendar_notification_outcome'
   | 'settings_changed'
   | 'diagnostic_bundle_exported'
   | 'data_deleted'

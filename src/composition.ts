@@ -56,6 +56,8 @@ import { WebmEncoder } from '@core/audio/WebmEncoder';
 import { RecordingOrchestrator } from '@core/audio/RecordingOrchestrator';
 import { DiskMonitor } from '@core/audio/DiskMonitor';
 import { MeetingDetectionService } from '@core/meeting/MeetingDetectionService';
+import { TwinMindCalendarClient } from '@core/calendar/TwinMindCalendarClient';
+import { CalendarSyncService } from '@core/calendar/CalendarSyncService';
 import type { AudioProcessLink } from '@core/audio/AudioProcessLink';
 import type { ISecureStorage } from '@platform/ISecureStorage';
 import type { IPermissionService } from '@platform/IPermissionService';
@@ -119,6 +121,7 @@ export interface ComposedApp {
   readonly orchestrator: RecordingOrchestrator;
   readonly diskMonitor: DiskMonitor;
   readonly meetingDetection: MeetingDetectionService | null;
+  readonly calendarSync: CalendarSyncService;
 
   // Shell pass-through proxies (so existing main.ts code that reads
   // `composed.platform` / `composed.logger` / `composed.analytics` keeps
@@ -474,6 +477,22 @@ async function composeForUser({ shell, userId, clock }: ComposeForUserInput): Pr
     : null;
   if (meetingDetection) meetingDetection.start();
 
+  // ─── Calendar reminders ──────────────────────────────────────────────────
+  // Always constructed + started; every action is gated on
+  // cfg.calendar.enabled + auth, read LIVE from settings so a Settings toggle
+  // takes effect without a restart. Inert when the user's calendar isn't
+  // connected on the backend (fetches return nothing / 401).
+  const calendarSync = new CalendarSyncService({
+    client: buildCalendarClient(shell.authProvider, logger),
+    store: jobStore,
+    clock,
+    isFeatureEnabled: () => settings.load().settings.calendar.enabled,
+    isAuthenticated: () => shell.authProvider.isAuthenticated(),
+    getLeadTimeMinutes: () => settings.load().settings.calendar.leadTimeMinutes,
+    logger,
+  });
+  calendarSync.start();
+
   return {
     userId,
     userDataDir: paths.userDir,
@@ -488,6 +507,7 @@ async function composeForUser({ shell, userId, clock }: ComposeForUserInput): Pr
     orchestrator,
     diskMonitor,
     meetingDetection,
+    calendarSync,
     platform: shell.platform,
     logger,
     crash: shell.crash,
@@ -502,6 +522,7 @@ async function composeForUser({ shell, userId, clock }: ComposeForUserInput): Pr
       const wasRecording = orchestrator.state === 'recording';
       if (wasRecording) orchestrator.stop('shutdown');
       meetingDetection?.stop();
+      calendarSync.stop();
       diskMonitor.stop();
       // Wait for any in-flight closeChunk encodes to settle BEFORE tearing
       // down the upload queue / DB. Without this we'd race ffmpeg against
@@ -594,6 +615,30 @@ function buildSummaryClient(
     : { summaryUrl: 'about:blank', vercelProtectionBypass: '' };
   return new TwinMindSummaryClient({
     config: { summaryUrl: safeConfig.summaryUrl, vercelProtectionBypass: safeConfig.vercelProtectionBypass },
+    auth: {
+      getAccessToken: () => authProvider.getAccessToken(),
+      refreshAccessToken: () => authProvider.refreshNow(),
+    },
+    logger,
+  });
+}
+
+/**
+ * Build the calendar client. Always TwinMind; reuses the same auth provider as
+ * ASR/summary. When backend config is missing the client constructs over a stub
+ * config and every fetch returns an 'auth' outcome — the sync service treats
+ * that as "keep last good cache" and never crashes.
+ */
+function buildCalendarClient(
+  authProvider: TwinMindAuthProvider,
+  logger: Logger,
+): TwinMindCalendarClient {
+  const cfgResolution = resolveTwinMindBackendConfig();
+  const safeConfig = cfgResolution.ok
+    ? cfgResolution.config
+    : { backendUrl: 'about:blank', vercelProtectionBypass: '' };
+  return new TwinMindCalendarClient({
+    config: { backendUrl: safeConfig.backendUrl, vercelProtectionBypass: safeConfig.vercelProtectionBypass },
     auth: {
       getAccessToken: () => authProvider.getAccessToken(),
       refreshAccessToken: () => authProvider.refreshNow(),

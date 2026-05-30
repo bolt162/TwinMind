@@ -12,6 +12,7 @@
     "src/renderer/**/*",
     "src/ipc/channels.ts",
     "src/ipc/validators.ts",
+    "src/ipc/notificationLayout.ts",
     "src/core/hotkey/HotkeyTypes.ts",
     "src/core/asr/dictationPrompt.ts"
   ],

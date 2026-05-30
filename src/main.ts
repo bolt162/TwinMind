@@ -37,6 +37,7 @@ import {
   ipcMain,
   MessageChannelMain,
   powerMonitor,
+  shell as electronShell,
   utilityProcess,
   type MessagePortMain,
   type UtilityProcess,
@@ -52,6 +53,7 @@ import type { AudioProcessLink } from '@core/audio/AudioProcessLink';
 import type { AudioToMain, MainToAudio } from '@audio-process/protocol';
 import { FloatingHudWindow } from './main/FloatingHudWindow';
 import { NotificationWindow } from './main/NotificationWindow';
+import { NotificationCenter } from './main/NotificationCenter';
 import { TranscriptionUx } from './main/TranscriptionUx';
 import { TrayManager } from './main/Tray';
 import { PowerMonitorAdapter } from '@core/audio/PowerMonitorAdapter';
@@ -196,6 +198,8 @@ let composedBindings: ComposedBindings | null = null;
 let mainWindow: BrowserWindow | null = null;
 let hud: FloatingHudWindow | null = null;
 let notifyWindow: NotificationWindow | null = null;
+/** Owns the in-app notification stack (meeting-detection + calendar reminders). */
+let notificationCenter: NotificationCenter | null = null;
 let audioProcessHandle: UtilityProcess | null = null;
 let audioPort: MessagePortMain | null = null;
 let bridge: IpcBridgeMain | null = null;
@@ -258,6 +262,15 @@ const NOTIFY_DEV_URL = 'http://localhost:5173/notify.html';
  */
 const STUCK_UPLOADING_RECOVER_THRESHOLD_MS = 30_000;
 
+/** Meeting-detection toast auto-dismiss budget (matches the old 60 s timeout). */
+const MEETING_DETECTION_AUTO_DISMISS_MS = 60_000;
+/**
+ * How long a calendar reminder card lingers past the event's start before
+ * auto-dismissing — the "join grace" so a user running a minute or two late
+ * can still hit Join.
+ */
+const CALENDAR_JOIN_GRACE_MS = 2 * 60_000;
+
 // ─── ComposedBindings ────────────────────────────────────────────────────────
 
 /**
@@ -275,6 +288,10 @@ interface ComposedBindings {
   /** Best-effort dispose for the globe-key gesture subscription, if any. */
   readonly globeKeyDispose: (() => void) | null;
   readonly powerDispose: () => void;
+  /** Removes the calendar reminder due/expired subscriptions. */
+  readonly calendarReminderUnsub: () => void;
+  /** Removes the powerMonitor 'resume' → calendar refresh listener. */
+  readonly calendarPowerUnsub: () => void;
   /** Removes the orchestrator state listener that broadcasts recording state. */
   readonly orchestratorStateDispose: () => void;
   /** Removes the upload-queue listeners (chunk_completed + chunk_failed_permanent). */
@@ -640,8 +657,17 @@ function wireIpc(b: IpcBridgeMain): void {
   );
   b.handle(REQUEST.SETTINGS_SET, async (input) => {
     const c = requireComposed();
+    const prevCalendarEnabled = c.settings.load().settings.calendar.enabled;
     const next = input as unknown as AppSettings;
     c.settings.save(next);
+    // React to a calendar on/off toggle: clear cards when disabling, kick an
+    // immediate fetch when enabling. The sync service reads enablement live.
+    const nextCalendarEnabled = next.calendar?.enabled ?? prevCalendarEnabled;
+    if (prevCalendarEnabled && !nextCalendarEnabled) {
+      notificationCenter?.clearCalendarCards();
+    } else if (!prevCalendarEnabled && nextCalendarEnabled) {
+      c.calendarSync.checkNow('manual');
+    }
     // Hot-reload the primary hotkey if it changed.
     const nextHotkey = (next.hotkeys?.primary ?? null) as Hotkey | null;
     if (composedBindings && !hotkeysEqual(composedBindings.primaryHotkey, nextHotkey)) {
@@ -754,7 +780,6 @@ function wireIpc(b: IpcBridgeMain): void {
       throw new Error('Backend not configured');
     }
     const url = `${cfgRes.config.appUrl}/m/${encodeURIComponent(sessionId)}`;
-    const { shell: electronShell } = await import('electron');
     await electronShell.openExternal(url);
     return {};
   });
@@ -773,7 +798,6 @@ function wireIpc(b: IpcBridgeMain): void {
     // overridable via `TWINMIND_APP_URL` env var (e.g., staging builds).
     const cfgRes = resolveTwinMindBackendConfig();
     if (!cfgRes.ok) throw new Error('Backend not configured');
-    const { shell: electronShell } = await import('electron');
     await electronShell.openExternal(cfgRes.config.appUrl);
     return {};
   });
@@ -877,7 +901,7 @@ function wireIpc(b: IpcBridgeMain): void {
   // ran inline.
   b.handle(REQUEST.MEETING_ACCEPT, ({ promptId }) => {
     const c = requireComposed();
-    notifyWindow?.hide();
+    notificationCenter?.removeMeetingByPromptId(promptId);
     c.meetingDetection?.recordOutcome(promptId, 'accepted');
     c.analytics.track('meeting_notification_outcome', { action: 'accepted' });
     // Mic-permission gate, same as every other start path. If it's not
@@ -889,9 +913,52 @@ function wireIpc(b: IpcBridgeMain): void {
   });
   b.handle(REQUEST.MEETING_DISMISS, ({ promptId, reason }) => {
     const c = requireComposed();
-    notifyWindow?.hide();
+    notificationCenter?.removeMeetingByPromptId(promptId);
     c.meetingDetection?.recordOutcome(promptId, reason);
     c.analytics.track('meeting_notification_outcome', { action: reason });
+    return {};
+  });
+  // ── Calendar reminder actions (Join Meeting / Dismiss / manual refresh) ──
+  b.handle(REQUEST.CALENDAR_REMINDER_JOIN, ({ eventId }) => {
+    const c = requireComposed();
+    // Read the URL from the live card BEFORE removing it — the card (and its
+    // resolved URL) can outlive the cache row during the post-start grace.
+    const meetUrl = notificationCenter?.getCalendarMeetUrl(eventId) ?? null;
+    notificationCenter?.removeCalendarByEventId(eventId);
+    // Open the meeting link FIRST so it opens even if recording can't start.
+    if (meetUrl) {
+      void electronShell.openExternal(meetUrl).catch((err) => {
+        c.logger.warn('calendar: openExternal failed', {
+          message: err instanceof Error ? err.message : String(err),
+        });
+      });
+    }
+    // Gated TwinMind recording start: skip if we're already recording /
+    // processing (don't double-start), else apply the same mic-permission gate
+    // as every other start path.
+    const alreadyBusy =
+      c.orchestrator.state === 'recording' ||
+      (composedBindings?.transcriptionUx.isBlockingNewRecording() ?? false);
+    if (alreadyBusy) {
+      c.analytics.track('calendar_notification_outcome', { action: 'joined_no_record' });
+      return {};
+    }
+    if (!ensureMicGrantedOrBanner('meeting')) {
+      c.analytics.track('calendar_notification_outcome', { action: 'joined_no_record' });
+      return {};
+    }
+    c.orchestrator.startMeeting();
+    hud?.revealOnActiveDisplay();
+    c.analytics.track('calendar_notification_outcome', { action: 'joined' });
+    return {};
+  });
+  b.handle(REQUEST.CALENDAR_REMINDER_DISMISS, ({ eventId }) => {
+    notificationCenter?.removeCalendarByEventId(eventId);
+    requireComposed().analytics.track('calendar_notification_outcome', { action: 'dismissed' });
+    return {};
+  });
+  b.handle(REQUEST.CALENDAR_REFRESH, () => {
+    requireComposed().calendarSync.checkNow('manual');
     return {};
   });
   // ── In-app sleep/resume prompt (replaces the old system notification) ──
@@ -1341,31 +1408,71 @@ function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
       // When off, suppress the meeting-detection toast entirely — detection
       // still runs + logs, but the user opted out of the prompt.
       if (!cfg.notifications.enabled) return;
-      // Normal path: show the in-app meeting-detection toast (top-right
-      // notification window). The user's choice comes back via the
-      // MEETING_ACCEPT / MEETING_DISMISS IPC handlers, which record the
-      // outcome and (on accept) start the meeting. This replaces the old
-      // macOS system notification — in-app means notifications no longer
-      // depend on the (fragile) macOS notification permission. We push the
-      // promptId so the renderer can echo it back on the user's action.
-      notifyWindow?.show();
-      if (bridge && notifyWindow) {
-        try {
-          bridge.broadcast(notifyWindow.webContents(), PUSH.MEETING_DETECTED, {
-            promptId: evt.promptId,
-            sourceName: evt.sourceName,
-            sourceBundleId: evt.sourceBundleId,
-          });
-          c.analytics.track('meeting_notification_shown', { trigger: 'mic_activity' });
-        } catch (err) {
-          s.logger.error('meeting_notification_show_failed', {
-            promptId: evt.promptId,
-            message: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }
+      // Normal path: add a meeting-detection card to the notification stack.
+      // The user's choice comes back via MEETING_ACCEPT / MEETING_DISMISS; the
+      // 60 s auto-dismiss is owned here (NotificationCenter timer) and records
+      // a 'timed_out' outcome. This replaces the old macOS system notification.
+      notificationCenter?.upsertMeetingDetected(
+        {
+          promptId: evt.promptId,
+          sourceName: evt.sourceName,
+          sourceBundleId: evt.sourceBundleId,
+        },
+        {
+          autoDismissMs: MEETING_DETECTION_AUTO_DISMISS_MS,
+          onAutoDismiss: () => {
+            c.meetingDetection?.recordOutcome(evt.promptId, 'timed_out');
+            c.analytics.track('meeting_notification_outcome', { action: 'timed_out' });
+          },
+        },
+      );
+      c.analytics.track('meeting_notification_shown', { trigger: 'mic_activity' });
     });
   }
+
+  // ─── Calendar reminders → notification stack ──────────────────────────────
+  // Independent of meeting auto-detection (calendarSync always exists). When a
+  // reminder is due, add/replace a calendar card; on reminder_expired (event
+  // cancelled/removed while still future), pull it.
+  const reminderDueUnsub = c.calendarSync.onReminderDue((evt) => {
+    const cfg = c.settings.load().settings;
+    // Same master switch as the meeting-detection toast.
+    if (!cfg.notifications.enabled) return;
+    notificationCenter?.upsertCalendarReminder(
+      {
+        eventId: evt.eventId,
+        title: evt.title,
+        startMs: evt.startMs,
+        endMs: evt.endMs,
+        meetUrl: evt.meetUrl,
+        platform: evt.platform,
+      },
+      {
+        // Keep the card up until ~2 min after start (join grace), then expire.
+        autoDismissMs: Math.max(0, evt.startMs + CALENDAR_JOIN_GRACE_MS - Date.now()),
+        onAutoDismiss: () => {
+          c.analytics.track('calendar_notification_outcome', { action: 'expired' });
+        },
+      },
+    );
+    c.analytics.track('calendar_notification_shown', {
+      platform: evt.platform ?? 'none',
+      has_link: evt.meetUrl !== null,
+    });
+  });
+  const reminderExpiredUnsub = c.calendarSync.onReminderExpired((eventId) => {
+    // The event was cancelled / removed while still future → pull its card.
+    notificationCenter?.removeCalendarByEventId(eventId);
+  });
+  const calendarReminderUnsub = () => {
+    reminderDueUnsub();
+    reminderExpiredUnsub();
+  };
+
+  // ─── Calendar sync: refresh on wake (OS timers drift during sleep) ────────
+  const onPowerResume = () => c.calendarSync.checkNow('wake');
+  powerMonitor.on('resume', onPowerResume);
+  const calendarPowerUnsub = () => powerMonitor.off('resume', onPowerResume);
 
   // ─── Dictation 5-min cap → HUD banner ────────────────────────────────────
   // Orchestrator fires this when its setTimeout(DICTATION_HARD_CAP_MS)
@@ -1568,6 +1675,8 @@ function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
     primaryHotkeyUnregister: primaryUnreg,
     globeKeyDispose,
     powerDispose: () => power.destroy(),
+    calendarReminderUnsub,
+    calendarPowerUnsub,
     // orchestrator + uploadQueue listeners die with the composed app:
     // composed.shutdown() stops the queue (drains in-flight + halts dispatch)
     // and the orchestrator becomes inert once its store is closed. We don't
@@ -1590,6 +1699,11 @@ function detachComposedBindings(b: ComposedBindings): void {
   b.primaryHotkeyUnregister?.();
   b.globeKeyDispose?.();
   b.powerDispose();
+  b.calendarReminderUnsub();
+  b.calendarPowerUnsub();
+  // Clear any calendar cards tied to the outgoing user so they don't linger
+  // across a sign-out / user switch.
+  notificationCenter?.clearCalendarCards();
   b.orchestratorStateDispose();
   b.uploadQueueDispose();
   b.chunkPersistedDispose();
@@ -2202,6 +2316,17 @@ app.whenReady().then(async () => {
     NOTIFY_HTML,
     process.env.NODE_ENV === 'development' ? NOTIFY_DEV_URL : undefined,
   );
+  // NotificationCenter owns the card stack. bridge was created above (2116).
+  notificationCenter = new NotificationCenter({
+    window: notifyWindow,
+    bridge: bridge!,
+    logger: shell.logger,
+  });
+  // Re-push the snapshot once the notify renderer has loaded (and on reloads),
+  // so a card that was added before the window finished loading still shows.
+  notifyWindow.webContents().on('did-finish-load', () => {
+    notificationCenter?.rebroadcast();
+  });
   mainWindow = createMainWindow();
   tray = new TrayManager({ onOpenHome: () => openHome(), logger: shell.logger });
   tray.init();

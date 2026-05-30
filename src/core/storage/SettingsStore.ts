@@ -75,11 +75,26 @@ export interface AppSettings {
   notifications: {
     /**
      * Master switch for TwinMind's in-app notifications (the top-right
-     * meeting-detection toast today). Off → the toast is suppressed even when
-     * a meeting is detected. Does NOT gate `meetingDetection.autoStart`
-     * (silent auto-record is a separate choice) or HUD banners.
+     * meeting-detection + calendar-reminder toasts). Off → toasts are
+     * suppressed even when a meeting is detected / calendar reminder is due.
+     * Does NOT gate `meetingDetection.autoStart` (silent auto-record is a
+     * separate choice) or HUD banners.
      */
     enabled: boolean;
+  };
+  calendar: {
+    /**
+     * Master switch for calendar reminders. When off, the sync service is
+     * stopped entirely (no fetching) and any active calendar reminder cards
+     * are cleared. Defaults ON — if the user's calendar isn't connected on the
+     * backend, fetches simply return nothing / 401 and the feature is inert.
+     */
+    enabled: boolean;
+    /**
+     * Minutes before an event's start to fire the reminder (Model A lead
+     * time). Clamped to a sane range when read.
+     */
+    leadTimeMinutes: number;
   };
   advanced: {
     logLevel: 'trace' | 'debug' | 'info' | 'warn' | 'error';
@@ -115,6 +130,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   privacy: { sendAudioToProvider: true, autoDeleteOlderThanDays: 30 },
   meetingDetection: { enabled: true, autoStart: false },
   notifications: { enabled: true },
+  calendar: { enabled: true, leadTimeMinutes: 5 },
   advanced: { logLevel: 'info', asrProvider: 'twinmind', vadSilenceThresholdDbfs: -50 },
 };
 
@@ -242,6 +258,7 @@ function mergeDefaults(user: Partial<AppSettings>): AppSettings {
       ...(user.meetingDetection ?? {}),
     },
     notifications: { ...DEFAULT_SETTINGS.notifications, ...(user.notifications ?? {}) },
+    calendar: { ...DEFAULT_SETTINGS.calendar, ...(user.calendar ?? {}) },
     advanced: mergeAdvanced(user.advanced),
   };
 }
