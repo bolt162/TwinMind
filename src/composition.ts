@@ -487,6 +487,7 @@ async function composeForUser({ shell, userId, clock }: ComposeForUserInput): Pr
     store: jobStore,
     clock,
     isFeatureEnabled: () => settings.load().settings.calendar.enabled,
+    areNotificationsEnabled: () => settings.load().settings.notifications.enabled,
     isAuthenticated: () => shell.authProvider.isAuthenticated(),
     getLeadTimeMinutes: () => settings.load().settings.calendar.leadTimeMinutes,
     logger,

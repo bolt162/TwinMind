@@ -60,6 +60,7 @@ function makeService(store: FakeStore, fetchEvents: () => Promise<CalendarFetchO
     store: store as unknown as JobStore,
     clock: new FakeClock(NOW),
     isFeatureEnabled: () => true,
+    areNotificationsEnabled: () => true,
     isAuthenticated: () => true,
     getLeadTimeMinutes: () => 5,
   });
@@ -89,6 +90,37 @@ describe('CalendarSyncService', () => {
       meetUrl: 'https://meet.google.com/abc',
       platform: 'google_meet',
     });
+  });
+
+  it('suppresses reminders while notifications are off, then re-fires when re-enabled', async () => {
+    const store = new FakeStore();
+    let notificationsOn = false;
+    const client: ICalendarClient = {
+      fetchEvents: vi.fn(async () => ({ kind: 'ok', events: [rawEvent()] })),
+    };
+    const svc = new CalendarSyncService({
+      client,
+      store: store as unknown as JobStore,
+      clock: new FakeClock(NOW),
+      isFeatureEnabled: () => true,
+      areNotificationsEnabled: () => notificationsOn,
+      isAuthenticated: () => true,
+      getLeadTimeMinutes: () => 5,
+    });
+    const due = vi.fn();
+    svc.onReminderDue(due);
+
+    // Off: the sync still runs (event is cached) but no reminder fires, and the
+    // dedup is NOT consumed.
+    await runCheck(svc);
+    expect(due).not.toHaveBeenCalled();
+    expect(store.events).toHaveLength(1);
+
+    // Re-enabled: the in-window reminder re-surfaces immediately.
+    notificationsOn = true;
+    svc.scanRemindersNow();
+    expect(due).toHaveBeenCalledTimes(1);
+    expect(due.mock.calls[0][0]).toMatchObject({ eventId: 'e1' });
   });
 
   it('stores the relevant events in the cache', async () => {
@@ -133,6 +165,7 @@ describe('CalendarSyncService', () => {
       store: store as unknown as JobStore,
       clock: new FakeClock(NOW),
       isFeatureEnabled: () => false,
+      areNotificationsEnabled: () => true,
       isAuthenticated: () => true,
       getLeadTimeMinutes: () => 5,
     });

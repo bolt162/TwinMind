@@ -70,6 +70,13 @@ export interface CalendarSyncServiceDeps {
   readonly clock: Clock;
   /** Live predicate — cfg.calendar.enabled. */
   readonly isFeatureEnabled: () => boolean;
+  /**
+   * Live predicate — cfg.notifications.enabled (the global in-app notification
+   * master switch). Gates reminder *firing* only: when off, scanReminders
+   * neither emits nor marks the reminder as notified, so it re-fires once the
+   * switch is back on. Fetching/reconciling/pruning run regardless.
+   */
+  readonly areNotificationsEnabled: () => boolean;
   /** Live predicate — authProvider.isAuthenticated(). */
   readonly isAuthenticated: () => boolean;
   /** Live lead-time minutes (cfg.calendar.leadTimeMinutes). */
@@ -116,6 +123,16 @@ export class CalendarSyncService {
   /** Force a check now (cooldown bypassed). Used for wake + manual refresh. */
   checkNow(trigger: CalendarSyncTrigger): void {
     void this.checkCalendar({ bypassCooldown: true, trigger });
+  }
+
+  /**
+   * Re-run the reminder scan immediately. Called when the notifications master
+   * switch flips back on, so any reminder still inside its lead window
+   * re-surfaces at once instead of waiting for the next ticker pass.
+   */
+  scanRemindersNow(): void {
+    if (this.disposed) return;
+    this.scanReminders(this.deps.clock.now());
   }
 
   onReminderDue(cb: (e: CalendarReminderEvent) => void): () => void {
@@ -212,6 +229,9 @@ export class CalendarSyncService {
   /** Fire `reminder_due` for any future cache event now within the lead window. */
   private scanReminders(now: number): void {
     if (!this.deps.isFeatureEnabled()) return;
+    // Master notification switch off → don't fire AND don't consume the dedup,
+    // so the reminder re-fires when the switch comes back on (scanRemindersNow).
+    if (!this.deps.areNotificationsEnabled()) return;
     const leadMs = this.leadMs();
     const future = this.deps.store
       .listCalendarEvents()

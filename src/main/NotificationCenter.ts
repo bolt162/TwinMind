@@ -122,6 +122,20 @@ export class NotificationCenter {
     if (changed) this.render();
   }
 
+  /**
+   * Drop every card (meeting-detection + calendar) and hide the window. Used
+   * when the notifications master switch is turned off — kills any banner
+   * that's currently on screen immediately.
+   */
+  clearAll(): void {
+    if (this.entries.size === 0) return;
+    for (const entry of this.entries.values()) {
+      if (entry.timer) clearTimeout(entry.timer);
+    }
+    this.entries.clear();
+    this.render();
+  }
+
   /** Re-send the current snapshot (e.g. after the renderer reloads). */
   rebroadcast(): void {
     this.render();

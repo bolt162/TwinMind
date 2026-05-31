@@ -84,6 +84,13 @@ function SessionRow({
 }) {
   const Icon = session.mode === 'meeting' ? Radio : Mic;
   const startedAt = new Date(session.startedAt);
+  // Length = captured audio time (max chunk.end_ms), not wall-clock-since-
+  // start, so device-loss / sleep gaps aren't counted — matches the figure
+  // SessionDetail's header shows. null when there's no audio yet.
+  const durationSec =
+    session.audioDurationMs !== null && session.audioDurationMs > 0
+      ? Math.round(session.audioDurationMs / 1000)
+      : null;
   const isLive = session.status === 'active';
   const hasFailures = session.failedCount > 0;
   const [retrying, setRetrying] = useState(false);
@@ -158,6 +165,7 @@ function SessionRow({
             {!showActionsRow && (
               <div className="truncate text-xs text-zinc-500">
                 {startedAt.toLocaleString()}
+                {durationSec !== null && ` · ${formatDuration(durationSec)}`}
                 {session.status === 'paused_by_sleep' && ' · paused by sleep'}
               </div>
             )}
@@ -218,10 +226,27 @@ function SessionRow({
           </div>
           <div className="shrink-0 truncate text-xs text-zinc-500">
             {startedAt.toLocaleString()}
+            {durationSec !== null && ` · ${formatDuration(durationSec)}`}
             {session.status === 'paused_by_sleep' && ' · paused by sleep'}
           </div>
         </div>
       )}
     </li>
   );
+}
+
+/**
+ * Format a captured-audio length for the row's date/time line. Mirrors
+ * SessionDetail's header convention: friendly "45s" / "12m 30s" under an
+ * hour, switching to H:MM:SS past it so a 90-minute meeting reads as
+ * "1:30:00" instead of "90m 0s".
+ */
+function formatDuration(sec: number): string {
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (h > 0) {
+    return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  }
+  return m === 0 ? `${s}s` : `${m}m ${s}s`;
 }

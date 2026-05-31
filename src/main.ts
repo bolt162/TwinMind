@@ -657,7 +657,9 @@ function wireIpc(b: IpcBridgeMain): void {
   );
   b.handle(REQUEST.SETTINGS_SET, async (input) => {
     const c = requireComposed();
-    const prevCalendarEnabled = c.settings.load().settings.calendar.enabled;
+    const prevSettings = c.settings.load().settings;
+    const prevCalendarEnabled = prevSettings.calendar.enabled;
+    const prevNotificationsEnabled = prevSettings.notifications.enabled;
     const next = input as unknown as AppSettings;
     c.settings.save(next);
     // React to a calendar on/off toggle: clear cards when disabling, kick an
@@ -667,6 +669,16 @@ function wireIpc(b: IpcBridgeMain): void {
       notificationCenter?.clearCalendarCards();
     } else if (!prevCalendarEnabled && nextCalendarEnabled) {
       c.calendarSync.checkNow('manual');
+    }
+    // React to the notifications master switch (gates ALL in-app banners).
+    // Off: pull every banner that's currently on screen. On: re-surface any
+    // calendar reminder still inside its lead window (the sync service kept
+    // running and deliberately didn't consume its dedup while off).
+    const nextNotificationsEnabled = next.notifications?.enabled ?? prevNotificationsEnabled;
+    if (prevNotificationsEnabled && !nextNotificationsEnabled) {
+      notificationCenter?.clearAll();
+    } else if (!prevNotificationsEnabled && nextNotificationsEnabled) {
+      c.calendarSync.scanRemindersNow();
     }
     // Hot-reload the primary hotkey if it changed.
     const nextHotkey = (next.hotkeys?.primary ?? null) as Hotkey | null;
@@ -1404,9 +1416,10 @@ function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
         hud?.revealOnActiveDisplay();
         return;
       }
-      // Notifications master switch (Settings → Permissions → Notifications).
-      // When off, suppress the meeting-detection toast entirely — detection
-      // still runs + logs, but the user opted out of the prompt.
+      // Notifications master switch (gates ALL in-app banners). When off,
+      // suppress the meeting-detection toast — detection still runs + logs, but
+      // the user opted out of the prompt. (Calendar reminders are gated at
+      // their source in CalendarSyncService for the same switch.)
       if (!cfg.notifications.enabled) return;
       // Normal path: add a meeting-detection card to the notification stack.
       // The user's choice comes back via MEETING_ACCEPT / MEETING_DISMISS; the
@@ -1435,9 +1448,9 @@ function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
   // reminder is due, add/replace a calendar card; on reminder_expired (event
   // cancelled/removed while still future), pull it.
   const reminderDueUnsub = c.calendarSync.onReminderDue((evt) => {
-    const cfg = c.settings.load().settings;
-    // Same master switch as the meeting-detection toast.
-    if (!cfg.notifications.enabled) return;
+    // No notifications-master-switch check here: CalendarSyncService gates
+    // firing at the source (so it can re-fire on re-enable). reminder_due only
+    // reaches us when notifications are on.
     notificationCenter?.upsertCalendarReminder(
       {
         eventId: evt.eventId,

@@ -553,8 +553,9 @@ function InputDeviceField({
 //     within one tick.
 //
 // Notifications are NOT a macOS permission for TwinMind — it uses its own
-// in-app notifications (the top-right meeting-detection toast). The row below
-// is therefore a simple on/off app-setting toggle, not an OS-permission row.
+// in-app notifications (the top-right banners: meeting detection + calendar
+// reminders). The row below is therefore a simple on/off app-setting toggle,
+// not an OS-permission row.
 
 type GrantState = 'granted' | 'denied' | 'not_determined' | 'unavailable';
 
@@ -580,10 +581,11 @@ function PermissionsCard({
 
 /**
  * Notifications row — a plain on/off toggle, not an OS permission. Controls
- * `settings.notifications.enabled`, the master switch for TwinMind's in-app
- * notifications (the meeting-detection toast). Off → the toast is suppressed
- * even when a meeting is detected (main.ts gates on this). Uses the same
- * switch styling as the Meeting-auto-detection toggles.
+ * `settings.notifications.enabled`, the master switch for ALL of TwinMind's
+ * in-app banners (meeting detection + calendar reminders). Off → no banner is
+ * shown and any banner currently on screen is cleared; on → banners show again
+ * (a still-pending calendar reminder re-surfaces). Uses the same switch styling
+ * as the Meeting-auto-detection toggles.
  */
 function NotificationsToggleRow({
   enabled,
@@ -596,7 +598,7 @@ function NotificationsToggleRow({
     <PermissionRow
       icon={<Bell className="h-4 w-4" />}
       title="Notifications"
-      description="Show an in-app alert when a meeting is detected."
+      description="Show in-app banners for detected meetings and calendar reminders."
       pill={null}
       actions={
         <button
