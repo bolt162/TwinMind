@@ -165,6 +165,7 @@ const recordingResumeFromDeviceLossInput = z.object({
 
 const resumePrompt = z.object({ sessionId: z.string().min(1).max(64) });
 const resumeAcceptInput = z.object({ sessionId: z.string().min(1).max(64) });
+const resumeDeclineInput = z.object({ sessionId: z.string().min(1).max(64) });
 
 // ─── Auth ────────────────────────────────────────────────────────────────────
 
@@ -506,6 +507,7 @@ export const RequestSchemas = {
   [REQUEST.CALENDAR_REMINDER_DISMISS]: { input: calendarReminderDismissInput, output: empty },
   [REQUEST.CALENDAR_REFRESH]: { input: empty, output: empty },
   [REQUEST.RESUME_ACCEPT]: { input: resumeAcceptInput, output: empty },
+  [REQUEST.RESUME_DECLINE]: { input: resumeDeclineInput, output: empty },
   [REQUEST.UPDATE_GET_STATE]: { input: empty, output: updateStateChanged },
   [REQUEST.UPDATE_CHECK_NOW]: { input: empty, output: empty },
   [REQUEST.UPDATE_QUIT_AND_INSTALL]: { input: empty, output: updateQuitAndInstallOutput },

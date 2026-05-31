@@ -56,7 +56,7 @@ describe('RecoveryService', () => {
   afterEach(() => teardown(h));
 
   it('auto-ends sleep-paused sessions older than the threshold (§7.10)', async () => {
-    h.store.markSessionPausedBySleep('s1');
+    h.store.markSessionPausedBySleep('s1', h.clock.now());
     h.clock.advance(31 * 60 * 1000); // past 30 min default
     const r = await new RecoveryService(h.store, h.clock, null).recover();
     expect(r.staleSleepSessions).toBe(1);
@@ -225,7 +225,7 @@ describe('RecoveryService', () => {
   });
 
   it('force-ends paused_by_device_loss sessions: end_reason=device_lost_unresumed', async () => {
-    h.store.markSessionPausedByDeviceLoss('s1');
+    h.store.markSessionPausedByDeviceLoss('s1', h.clock.now());
     const r = await new RecoveryService(h.store, h.clock, null).recover();
     expect(r.unresumedDeviceLoss).toBe(1);
     const s = h.store.getSession('s1')!;

@@ -3,10 +3,11 @@
  * RecordingOrchestrator FSM (§7.10).
  *
  * Behavior:
- *   - `suspend`           → orchestrator.stop('sleep') (we can't capture across sleep).
- *   - `resume`            → if a `paused_by_sleep` session is still ≤30 min old,
- *                          surface a "Resume recording?" notification (handled by
- *                          composition; this adapter only emits an event).
+ *   - `suspend`           → orchestrator.pauseForSleep() (we can't capture across sleep).
+ *   - `resume`            → ask the orchestrator (resolveSleepOnWake) what to do:
+ *                          a session paused ≤30 min ago surfaces a "Resume
+ *                          recording?" prompt (this adapter emits an event);
+ *                          a staler one is ended in place with no prompt.
  *   - `lock-screen`       → **no-op** (password entry mid-meeting must not drop audio).
  *   - `unlock-screen`     → no-op.
  *
@@ -44,12 +45,14 @@ export interface PowerMonitorAdapterDeps {
 export interface ResumePromptEvent {
   /** The session that was paused by sleep and is still within the resume window. */
   readonly sessionId: string;
+  /** How long the resume offer stays valid (ms). The caller arms a safety
+   *  timer for this so a session never lingers paused if the user neither
+   *  resumes nor dismisses (e.g. the HUD got torn down). */
+  readonly remainingMs: number;
 }
 
 export class PowerMonitorAdapter {
   private readonly emitter = new EventEmitter();
-  /** Tracks the last suspended session so we can offer resume on wake. */
-  private suspendedSessionId: string | null = null;
   /** Refs to the registered handlers so destroy() can unsubscribe them. */
   private readonly suspendHandler: () => void;
   private readonly resumeHandler: () => void;
@@ -58,21 +61,24 @@ export class PowerMonitorAdapter {
   constructor(private readonly deps: PowerMonitorAdapterDeps) {
     const log = deps.logger ?? noopLogger;
     this.suspendHandler = () => {
-      // pauseForSleep handles the close-chunk + stop-session control flow AND
-      // flips the session row to status='paused_by_sleep' atomically (returns
-      // the sessionId so we can prompt on resume).
-      this.suspendedSessionId = deps.orchestrator.pauseForSleep();
-      if (!this.suspendedSessionId) {
-        log.debug('suspend received but no active recording');
-      }
+      // pauseForSleep handles the close-chunk + stop-session control flow,
+      // flips the session row to status='paused_by_sleep', AND stashes the
+      // in-memory snapshot resumeFromSleep needs. The orchestrator owns the
+      // pending-resume state now; we don't track it here.
+      const sid = deps.orchestrator.pauseForSleep();
+      if (!sid) log.debug('suspend received but no active recording');
     };
     this.resumeHandler = () => {
-      const sid = this.suspendedSessionId;
-      this.suspendedSessionId = null;
-      if (!sid) return;
-      // The full resume UX is handled by composition: show a notification,
-      // and only re-arm capture if the user clicks "Resume".
-      this.emitter.emit('resume_prompt', { sessionId: sid } satisfies ResumePromptEvent);
+      // The orchestrator decides: prompt (still within the window), end-in-place
+      // (stale), or nothing (no paused session). We only surface a UI event for
+      // the prompt case; the stale case is already ended inside the orchestrator.
+      const outcome = deps.orchestrator.resolveSleepOnWake();
+      if (outcome?.decision === 'prompt') {
+        this.emitter.emit('resume_prompt', {
+          sessionId: outcome.sessionId,
+          remainingMs: outcome.remainingMs,
+        } satisfies ResumePromptEvent);
+      }
     };
     deps.powerMonitor.on('suspend', this.suspendHandler);
     deps.powerMonitor.on('resume', this.resumeHandler);

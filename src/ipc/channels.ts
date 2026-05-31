@@ -38,9 +38,9 @@ export const PUSH = {
    * Sent when a recording was paused by system sleep and the Mac has now
    * woken — main asks the user (via the HUD's resume banner) whether to pick
    * recording back up. Replaces the old "Resume recording?" system
-   * notification. Accept → RESUME_ACCEPT; the banner's End button / 60s
-   * timeout just clears the banner (no main-side action — the paused session
-   * is left for recovery, matching the prior behavior).
+   * notification. Accept → RESUME_ACCEPT (resumes the SAME session); the
+   * banner's End button / 60s timeout → RESUME_DECLINE (ends the paused
+   * session so it doesn't linger in `paused_by_sleep`).
    */
   RESUME_PROMPT: 'resume_prompt',
   AUTH_STATE_CHANGED: 'auth_state_changed',
@@ -160,11 +160,17 @@ export const REQUEST = {
   CALENDAR_REFRESH: 'calendar.refresh',
   /**
    * Sent from the HUD's resume banner when the user clicks "Resume" after a
-   * sleep-induced pause. Main starts a fresh meeting recording (titled from
-   * the paused session). The banner's End / timeout path needs no IPC — it
-   * just clears the banner.
+   * sleep-induced pause. Main resumes the SAME paused session (continuing its
+   * id, mode, and timeline) via `orchestrator.resumeFromSleep`.
    */
   RESUME_ACCEPT: 'recording.resumeAccept',
+  /**
+   * Sent from the HUD's resume banner when the user clicks "End" or the 60s
+   * banner timeout fires. Main ends the paused session (`sleep_declined`) so
+   * it doesn't sit in `paused_by_sleep` indefinitely. Idempotent — a no-op if
+   * the session was already resumed or ended.
+   */
+  RESUME_DECLINE: 'recording.resumeDecline',
   /** Read the current update-state snapshot (for renderer initial mount). */
   UPDATE_GET_STATE: 'update.getState',
   /** Manual "Check for updates" trigger from Settings. */
@@ -491,6 +497,10 @@ export interface CalendarReminderDismissInput {
 }
 
 export interface ResumeAcceptInput {
+  readonly sessionId: string;
+}
+
+export interface ResumeDeclineInput {
   readonly sessionId: string;
 }
 
@@ -898,6 +908,7 @@ export interface RequestPayloads {
   [REQUEST.CALENDAR_REMINDER_DISMISS]: { input: CalendarReminderDismissInput; output: Empty };
   [REQUEST.CALENDAR_REFRESH]: { input: Empty; output: Empty };
   [REQUEST.RESUME_ACCEPT]: { input: ResumeAcceptInput; output: Empty };
+  [REQUEST.RESUME_DECLINE]: { input: ResumeDeclineInput; output: Empty };
   [REQUEST.UPDATE_GET_STATE]: { input: Empty; output: UpdateStateChanged };
   [REQUEST.UPDATE_CHECK_NOW]: { input: Empty; output: Empty };
   /**

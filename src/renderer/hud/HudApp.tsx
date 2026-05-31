@@ -299,10 +299,16 @@ export function HudApp() {
 
   // Auto-dismiss the resume banner after 60 s of no decision — matches the
   // old system notification's autoDismissMs. Resets whenever a fresh prompt
-  // arrives. End / Resume clear it earlier via setResumePrompt(null).
+  // arrives. On timeout we tell main to END the paused session (RESUME_DECLINE)
+  // so it doesn't linger in paused_by_sleep — not just clear the banner. End /
+  // Resume clear the timer earlier via setResumePrompt(null) (effect cleanup).
   useEffect(() => {
     if (!resumePrompt) return;
-    const t = setTimeout(() => setResumePrompt(null), 60_000);
+    const sid = resumePrompt.sessionId;
+    const t = setTimeout(() => {
+      void window.electronAPI.recording.resumeDecline({ sessionId: sid }).catch(() => {});
+      setResumePrompt(null);
+    }, 60_000);
     return () => clearTimeout(t);
   }, [resumePrompt]);
 
@@ -1383,14 +1389,14 @@ function AccessibilityBanner({ onDismiss }: { onDismiss: () => void }) {
  * Resume banner: shown when main pushes RESUME_PROMPT — a recording was
  * paused by system sleep and the Mac has woken. Two buttons:
  *
- *   Resume — starts a fresh meeting recording (RESUME_ACCEPT echoes the paused
- *            session id back so main can title it). Mirrors the old "Resume"
- *            action on the sleep system notification.
- *   End    — clears the banner; no main-side action (the paused session is
- *            left for recovery, exactly as the old "End" action did).
+ *   Resume — continues the SAME paused session (RESUME_ACCEPT → resumeFromSleep
+ *            keeps its id/mode/timeline). The session id is echoed back so main
+ *            can match it against the pending snapshot.
+ *   End    — ends the paused session (RESUME_DECLINE → 'sleep_declined') so it
+ *            doesn't linger in paused_by_sleep, then clears the banner.
  *
- * A 60 s timeout in HudApp also clears the banner (matches the old
- * autoDismissMs). Single-line headline + sub-line, same shape as the other
+ * A 60 s timeout in HudApp also ends the session (same RESUME_DECLINE path) and
+ * clears the banner. Single-line headline + sub-line, same shape as the other
  * action banners.
  */
 function ResumeBanner({
@@ -1415,6 +1421,10 @@ function ResumeBanner({
   };
   const onEnd: React.MouseEventHandler<HTMLButtonElement> = (e) => {
     e.stopPropagation();
+    if (busy) return;
+    // End the paused session on main (idempotent) so it doesn't linger; then
+    // clear the banner regardless of the call's outcome.
+    void window.electronAPI.recording.resumeDecline({ sessionId }).catch(() => {});
     onResolved();
   };
   return (

@@ -15,6 +15,7 @@ import { SQL_V2_PAUSED_BY_DEVICE_LOSS } from './0002_paused_by_device_loss';
 import { SQL_V3_SESSION_SUMMARY } from './0003_session_summary';
 import { SQL_V5_TRANSCRIPT_CLOCK_TIME } from './0005_transcript_clock_time';
 import { SQL_V6_CALENDAR_EVENTS } from './0006_calendar_events';
+import { SQL_V7_SESSION_PAUSED_AT } from './0007_session_paused_at';
 
 // Version 4 was an aborted attempt at storing a backend-supplied wall-clock
 // string; the backend never sent that field, so the migration was reverted
@@ -27,4 +28,5 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 3, name: 'session_summary', sql: SQL_V3_SESSION_SUMMARY },
   { version: 5, name: 'transcript_clock_time', sql: SQL_V5_TRANSCRIPT_CLOCK_TIME },
   { version: 6, name: 'calendar_events', sql: SQL_V6_CALENDAR_EVENTS },
+  { version: 7, name: 'session_paused_at', sql: SQL_V7_SESSION_PAUSED_AT },
 ];

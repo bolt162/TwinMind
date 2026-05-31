@@ -297,3 +297,129 @@ describe('RecordingOrchestrator — refuses re-entrant start', () => {
     expect(() => h.orchestrator.startDictation()).toThrow();
   });
 });
+
+describe('RecordingOrchestrator — sleep pause/resume', () => {
+  let h: Harness;
+  beforeEach(() => (h = setup()));
+  afterEach(() => teardown(h));
+
+  /** Start a meeting, feed it one voiced chunk, pause for sleep, and persist
+   *  the closed chunk so getMaxChunkEndMsForSession has a real anchor. */
+  async function startAndPause(): Promise<{ sessionId: string; endMs: number }> {
+    const sessionId = h.orchestrator.startMeeting();
+    const open0 = h.link.outbound.find((m) => m.type === 'open_chunk') as { chunkId: string };
+    const { sumSquares, sampleCount } = pretendAudioProcessSendsVoicedChunk(h.link, open0.chunkId);
+    h.clock.advance(10_000);
+    expect(h.orchestrator.pauseForSleep()).toBe(sessionId);
+    h.link.deliverFromAudio({
+      type: 'chunk_closed',
+      chunkId: open0.chunkId,
+      bytesWritten: 0,
+      sumSquares,
+      sampleCount,
+    });
+    await h.orchestrator.drainPendingChunkCloses();
+    const endMs = h.store.getMaxChunkEndMsForSession(sessionId);
+    expect(endMs).toBeGreaterThan(0);
+    return { sessionId, endMs };
+  }
+
+  it('pauseForSleep marks paused_by_sleep + stamps paused_at + stashes a snapshot', async () => {
+    const { sessionId } = await startAndPause();
+    const row = h.store.getSession(sessionId)!;
+    expect(row.status).toBe('paused_by_sleep');
+    expect(row.ended_at).toBeNull();
+    expect(row.paused_at).toBe(h.clock.now());
+    expect(h.orchestrator.peekSleepResume()).toEqual({ sessionId, mode: 'meeting' });
+    expect(h.orchestrator.state).toBe('idle');
+  });
+
+  it('resumeFromSleep continues the SAME session, anchored to last chunk end, sleep_boundary=true', async () => {
+    const { sessionId, endMs } = await startAndPause();
+
+    expect(h.orchestrator.resolveSleepOnWake()).toEqual({
+      decision: 'prompt',
+      sessionId,
+      remainingMs: expect.any(Number),
+    });
+
+    const before = h.link.outbound.length;
+    expect(h.orchestrator.resumeFromSleep()).toBe(sessionId);
+    const sent = h.link.outbound.slice(before) as MainToAudio[];
+
+    // Same session continues — not a fresh one.
+    expect(h.orchestrator.currentSessionId).toBe(sessionId);
+    expect(h.orchestrator.state).toBe('recording');
+    const row = h.store.getSession(sessionId)!;
+    expect(row.status).toBe('active');
+    expect(row.paused_at).toBeNull();
+
+    // Audio clock is anchored to where capture actually stopped.
+    const start = sent.find((m) => m.type === 'start_session') as {
+      mode: string;
+      audioClockStartMs: number;
+    };
+    expect(start.mode).toBe('meeting');
+    expect(start.audioClockStartMs).toBe(endMs);
+    const open1 = sent.find((m) => m.type === 'open_chunk') as { chunkId: string; startMs: number };
+    expect(open1.startMs).toBe(endMs);
+
+    // Close the resumed chunk and verify it carries the sleep boundary marker.
+    const voiced = pretendAudioProcessSendsVoicedChunk(h.link, open1.chunkId);
+    h.clock.advance(5_000);
+    h.orchestrator.stop();
+    h.link.deliverFromAudio({
+      type: 'chunk_closed',
+      chunkId: open1.chunkId,
+      bytesWritten: 0,
+      sumSquares: voiced.sumSquares,
+      sampleCount: voiced.sampleCount,
+    });
+    await h.orchestrator.drainPendingChunkCloses();
+    const resumedChunk = h.store.getChunk(open1.chunkId)!;
+    expect(Boolean(resumedChunk.sleep_boundary)).toBe(true);
+  });
+
+  it('preserves the original mode — a paused dictation resumes as a dictation', () => {
+    const sessionId = h.orchestrator.startDictation();
+    h.clock.advance(1_000);
+    h.orchestrator.pauseForSleep();
+    expect(h.orchestrator.peekSleepResume()).toEqual({ sessionId, mode: 'dictation' });
+    const before = h.link.outbound.length;
+    h.orchestrator.resumeFromSleep();
+    const start = h.link.outbound.slice(before).find((m) => m.type === 'start_session') as {
+      mode: string;
+    };
+    expect(start.mode).toBe('dictation');
+  });
+
+  it('resolveSleepOnWake ends a stale paused session and returns expired (no prompt)', () => {
+    const sessionId = h.orchestrator.startMeeting();
+    h.orchestrator.pauseForSleep();
+    h.clock.advance(31 * 60 * 1000); // past the 30-min window
+    expect(h.orchestrator.resolveSleepOnWake()).toEqual({ decision: 'expired', sessionId });
+    const row = h.store.getSession(sessionId)!;
+    expect(row.status).toBe('ended');
+    expect(row.end_reason).toBe('sleep_timeout');
+    // Snapshot consumed → a late resume can't revive a dead session.
+    expect(h.orchestrator.resumeFromSleep()).toBeNull();
+  });
+
+  it('endSleepPaused ends the paused session and clears the resume snapshot', () => {
+    const sessionId = h.orchestrator.startMeeting();
+    h.orchestrator.pauseForSleep();
+    h.orchestrator.endSleepPaused(sessionId, 'sleep_declined');
+    const row = h.store.getSession(sessionId)!;
+    expect(row.status).toBe('ended');
+    expect(row.end_reason).toBe('sleep_declined');
+    expect(h.orchestrator.peekSleepResume()).toBeNull();
+    expect(h.orchestrator.resumeFromSleep()).toBeNull();
+  });
+
+  it('a second suspend with nothing active preserves the first pause snapshot', () => {
+    const sessionId = h.orchestrator.startMeeting();
+    expect(h.orchestrator.pauseForSleep()).toBe(sessionId);
+    expect(h.orchestrator.pauseForSleep()).toBeNull(); // nothing active now
+    expect(h.orchestrator.peekSleepResume()).toEqual({ sessionId, mode: 'meeting' });
+  });
+});

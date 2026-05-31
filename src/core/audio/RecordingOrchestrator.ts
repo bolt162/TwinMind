@@ -265,8 +265,18 @@ export class RecordingOrchestrator {
   /**
    * Suspend the active session for sleep (§7.10). Closes the current chunk,
    * tears down audio-process, marks the session `paused_by_sleep` (NOT ended,
-   * so it can be resumed within the 30 min window). Returns the sessionId so
+   * so it can be resumed within the resume window). Returns the sessionId so
    * the caller can show a resume prompt on wake.
+   *
+   * Stashes a `pendingSleepResume` snapshot (mode/behavior/chunkIdx/pausedAt)
+   * so a subsequent `resumeFromSleep()` continues the SAME session — same id,
+   * mode, and timeline — instead of starting a fresh, unrelated recording.
+   * The snapshot is in-memory only: if the app is quit while asleep it's lost,
+   * and the row falls through to the launch-time recovery sweep.
+   *
+   * A second `suspend` with no active recording is a no-op that preserves the
+   * existing snapshot (we only overwrite it when there's a live session to
+   * pause), so back-to-back suspend events can't strand the first one.
    */
   pauseForSleep(): string | null {
     if (!this.active || this.stateInternal !== 'recording') return null;
@@ -278,18 +288,189 @@ export class RecordingOrchestrator {
     this.link.send({ type: 'close_chunk', chunkId: a.currentChunkId, endMs });
     this.link.send({ type: 'stop_session' });
 
+    const pausedAt = this.clock.now();
     // Mark paused_by_sleep BEFORE clearing local state, so a crash mid-suspend
     // still leaves a session row the recovery sweep can reason about (§11.5).
     try {
-      this.store.markSessionPausedBySleep(a.sessionId);
+      this.store.markSessionPausedBySleep(a.sessionId, pausedAt);
     } catch (e) {
       this.logger.warn('markSessionPausedBySleep failed', { err: String(e) });
     }
     this.logger.info('session paused by sleep', { sessionId: a.sessionId });
     const sid = a.sessionId;
+    // Snapshot for resumeFromSleep — mirror of pendingResume (device loss).
+    this.pendingSleepResume = {
+      sessionId: sid,
+      mode: a.mode,
+      behavior: a.behavior,
+      startedAt: a.startedAt,
+      chunkIdx: a.chunkIdx,
+      pausedAt,
+    };
     this.active = null;
     this.setState('idle');
     return sid;
+  }
+
+  /** How long after sleep a paused session may still be resumed. Past this,
+   *  the wake handler ends it instead of prompting. Matches the recovery
+   *  sweep's `sleepTimeoutMs` (DEFAULT_RECOVERY_OPTIONS) so the running-app
+   *  and next-launch paths agree on what counts as stale. */
+  static readonly SLEEP_RESUME_WINDOW_MS = 30 * 60 * 1000;
+
+  /**
+   * Snapshot kept across pauseForSleep → resumeFromSleep so the session can
+   * continue with the same id, mode, and chunk index. In-memory only (see
+   * pauseForSleep); a process restart drops it.
+   */
+  private pendingSleepResume: {
+    sessionId: string;
+    mode: 'dictation' | 'meeting';
+    behavior: ModeBehavior;
+    startedAt: number;
+    chunkIdx: number;
+    pausedAt: number;
+  } | null = null;
+
+  /**
+   * Decide what to do with a sleep-paused session when the Mac wakes. Called
+   * by PowerMonitorAdapter on the `resume` event.
+   *
+   *   - no pending session            → null (nothing was paused by sleep)
+   *   - paused ≤ window ago           → 'prompt' (caller shows the resume banner)
+   *   - paused > window ago (stale)   → end the session now ('sleep_timeout'),
+   *                                     drop the snapshot, return 'expired'
+   *
+   * `remainingMs` (for the 'prompt' case) is how long the offer stays valid —
+   * the caller arms a safety timer for it so a session never lingers paused if
+   * the user neither resumes nor dismisses (e.g. the HUD was torn down).
+   */
+  resolveSleepOnWake():
+    | { decision: 'prompt'; sessionId: string; remainingMs: number }
+    | { decision: 'expired'; sessionId: string }
+    | null {
+    const p = this.pendingSleepResume;
+    if (!p) return null;
+    const age = this.clock.now() - p.pausedAt;
+    if (age > RecordingOrchestrator.SLEEP_RESUME_WINDOW_MS) {
+      this.pendingSleepResume = null;
+      this.endSleepPaused(p.sessionId, 'sleep_timeout');
+      return { decision: 'expired', sessionId: p.sessionId };
+    }
+    return {
+      decision: 'prompt',
+      sessionId: p.sessionId,
+      remainingMs: RecordingOrchestrator.SLEEP_RESUME_WINDOW_MS - age,
+    };
+  }
+
+  /** Read-only peek at the pending sleep-resume snapshot (id + mode), or null.
+   *  main uses it to gate the mic permission with the original mode and to
+   *  sanity-check the sessionId echoed back from the HUD. */
+  peekSleepResume(): { sessionId: string; mode: 'dictation' | 'meeting' } | null {
+    const p = this.pendingSleepResume;
+    return p ? { sessionId: p.sessionId, mode: p.mode } : null;
+  }
+
+  /**
+   * End a sleep-paused session without resuming it — the user clicked "End",
+   * the resume banner timed out, the wake-time window expired, or a safety
+   * timer fired. CAS on `paused_by_sleep` in the store, so it's a harmless
+   * no-op if the session was already resumed/ended. Clears the snapshot when
+   * it matches so a later resume can't pick up a dead session.
+   */
+  endSleepPaused(sessionId: string, reason: string = 'sleep_declined'): void {
+    if (this.pendingSleepResume?.sessionId === sessionId) {
+      this.pendingSleepResume = null;
+    }
+    try {
+      const ended = this.store.endSleepPausedSession(sessionId, this.clock.now(), reason);
+      if (ended > 0) {
+        this.logger.info('sleep-paused session ended', { sessionId, reason });
+      }
+    } catch (e) {
+      this.logger.warn('endSleepPaused failed', { sessionId, err: String(e) });
+    }
+  }
+
+  /**
+   * Resume a session that was paused by sleep. Continuation of the SAME
+   * session (id/mode/timeline preserved) — the sleep analogue of
+   * `resumeFromDeviceLoss`. Re-issues start_session to audio-process and opens
+   * a fresh chunk marked `sleep_boundary=true` (so ASR doesn't splice across
+   * the sleep gap). Anchors the audio clock to the last chunk's end_ms so the
+   * HUD timer and transcript timeline stay continuous. Flips the row back to
+   * 'active'. Returns the resumed sessionId, or null if there's no pending
+   * snapshot / the FSM isn't idle.
+   */
+  resumeFromSleep(): string | null {
+    if (!this.pendingSleepResume) return null;
+    if (this.stateInternal !== 'idle' || this.active) return null;
+    const p = this.pendingSleepResume;
+    this.pendingSleepResume = null;
+
+    this.setState('starting');
+    try {
+      this.store.markSessionActive(p.sessionId);
+    } catch (e) {
+      this.logger.warn('markSessionActive (sleep resume) failed', { err: String(e) });
+    }
+
+    // Anchor to where audio actually stopped (last chunk's end_ms), not
+    // wall-clock-since-start — nothing was captured while asleep. Same
+    // reasoning as resumeFromDeviceLoss.
+    const resumeAtMs = this.store.getMaxChunkEndMsForSession(p.sessionId);
+
+    // Re-read the configured device fresh (it may have changed while asleep);
+    // null follows the system default, same as a cold start.
+    const micDeviceId = this.getMicDeviceId?.() ?? null;
+    this.link.send({
+      type: 'start_session',
+      sessionId: p.sessionId,
+      mode: p.mode,
+      enableSystemAudio: p.behavior.enableSystemAudio,
+      sampleRate: 16_000,
+      audioClockStartMs: resumeAtMs,
+      ...(micDeviceId ? { micDeviceId } : {}),
+    });
+
+    const chunkId = randomUUID();
+    const nextIdx = p.chunkIdx + 1;
+    this.chunkWriter.beginChunk({
+      chunkId,
+      sessionId: p.sessionId,
+      idx: nextIdx,
+      source: p.mode === 'dictation' ? 'mic' : 'mixed',
+      startMs: resumeAtMs,
+      overlapPrefixMs: 0,
+      deviceBoundary: false,
+      sleepBoundary: true,
+    });
+    this.link.send({
+      type: 'open_chunk',
+      chunkId,
+      startMs: resumeAtMs,
+      overlapPrefixMs: 0,
+      ...(p.behavior.enableChunkRotation
+        ? { newAudioTargetMs: p.behavior.chunkRotationIntervalMs(nextIdx) }
+        : {}),
+    });
+
+    this.active = {
+      sessionId: p.sessionId,
+      mode: p.mode,
+      behavior: p.behavior,
+      startedAt: p.startedAt,
+      chunkIdx: nextIdx,
+      currentChunkId: chunkId,
+      currentChunkStartMs: resumeAtMs,
+      currentChunkOverlapMs: 0,
+    };
+    this.setState('recording');
+    // NB: we intentionally don't re-arm the dictation hard cap here, matching
+    // resumeFromDeviceLoss — a resumed session continues under user control.
+    this.logger.info('session resumed after sleep', { sessionId: p.sessionId, resumeAtMs });
+    return p.sessionId;
   }
 
   /**
@@ -310,7 +491,7 @@ export class RecordingOrchestrator {
     this.link.send({ type: 'stop_session' });
 
     try {
-      this.store.markSessionPausedByDeviceLoss(a.sessionId);
+      this.store.markSessionPausedByDeviceLoss(a.sessionId, this.clock.now());
     } catch (e) {
       this.logger.warn('markSessionPausedByDeviceLoss failed', { err: String(e) });
     }

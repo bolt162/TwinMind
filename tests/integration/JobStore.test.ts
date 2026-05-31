@@ -61,30 +61,85 @@ describe('JobStore — sessions', () => {
     expect(() => store.endSession('s1', clock.now(), 'user')).toThrow(/not found/);
   });
 
-  it('markSessionPausedBySleep flips status without touching ended_at', () => {
+  it('markSessionPausedBySleep flips status + stamps paused_at without touching ended_at', () => {
     const { store } = setup();
     store.createSession({ id: 's1', mode: 'meeting', started_at: 1_000_000 });
-    store.markSessionPausedBySleep('s1');
+    store.markSessionPausedBySleep('s1', 1_002_000);
     const r = store.getSession('s1')!;
     expect(r.status).toBe('paused_by_sleep');
     expect(r.ended_at).toBeNull();
+    expect(r.paused_at).toBe(1_002_000);
+  });
+
+  it('markSessionActive clears paused_at on resume', () => {
+    const { store } = setup();
+    store.createSession({ id: 's1', mode: 'meeting', started_at: 1_000_000 });
+    store.markSessionPausedBySleep('s1', 1_002_000);
+    store.markSessionActive('s1');
+    const r = store.getSession('s1')!;
+    expect(r.status).toBe('active');
+    expect(r.paused_at).toBeNull();
   });
 
   it('autoEndStaleSleepPaused ends sessions older than threshold (§11.5)', () => {
     const { store, clock } = setup();
     // s_old starts at t=1_000_000 and is paused.
     store.createSession({ id: 's_old', mode: 'meeting', started_at: clock.now() });
-    store.markSessionPausedBySleep('s_old');
+    store.markSessionPausedBySleep('s_old', clock.now());
     // 1 hour later, s_new starts and is also paused.
     clock.advance(60 * 60 * 1000);
     store.createSession({ id: 's_new', mode: 'meeting', started_at: clock.now() });
-    store.markSessionPausedBySleep('s_new');
+    store.markSessionPausedBySleep('s_new', clock.now());
     // Threshold = now - 30 min. s_old (1 h ago) is past it; s_new (just now) is not.
     const ended = store.autoEndStaleSleepPaused(clock.now(), 30 * 60 * 1000);
     expect(ended).toBe(1);
     expect(store.getSession('s_old')!.status).toBe('ended');
     expect(store.getSession('s_old')!.end_reason).toBe('sleep_timeout');
     expect(store.getSession('s_new')!.status).toBe('paused_by_sleep');
+  });
+
+  it('autoEndStaleSleepPaused keys on paused_at, not started_at — a long session that slept briefly survives', () => {
+    const { store, clock } = setup();
+    // A meeting that started 45 min ago...
+    const startedAt = clock.now();
+    store.createSession({ id: 's_long', mode: 'meeting', started_at: startedAt });
+    clock.advance(45 * 60 * 1000);
+    // ...and only just got paused by sleep 1 min ago.
+    const pausedAt = clock.now();
+    store.markSessionPausedBySleep('s_long', pausedAt);
+    clock.advance(60 * 1000);
+    // Old (started_at-based) logic would end it — start was >30 min ago. The
+    // paused_at-based window must NOT: it's been paused for only 1 min.
+    const ended = store.autoEndStaleSleepPaused(clock.now(), 30 * 60 * 1000);
+    expect(ended).toBe(0);
+    expect(store.getSession('s_long')!.status).toBe('paused_by_sleep');
+  });
+
+  it('autoEndStaleSleepPaused falls back to started_at for pre-0007 rows (paused_at NULL)', () => {
+    const { store, clock, db } = setup();
+    store.createSession({ id: 's_legacy', mode: 'meeting', started_at: clock.now() });
+    store.markSessionPausedBySleep('s_legacy', clock.now());
+    // Simulate a pre-migration paused row: paused_at left NULL, status paused.
+    db.prepare(`UPDATE sessions SET paused_at = NULL WHERE id = 's_legacy'`).run();
+    clock.advance(60 * 60 * 1000);
+    const ended = store.autoEndStaleSleepPaused(clock.now(), 30 * 60 * 1000);
+    expect(ended).toBe(1);
+    expect(store.getSession('s_legacy')!.status).toBe('ended');
+  });
+
+  it('endSleepPausedSession ends a paused row and is a no-op otherwise', () => {
+    const { store, clock } = setup();
+    store.createSession({ id: 's1', mode: 'meeting', started_at: clock.now() });
+    store.markSessionPausedBySleep('s1', clock.now());
+    expect(store.endSleepPausedSession('s1', clock.now(), 'sleep_declined')).toBe(1);
+    const r = store.getSession('s1')!;
+    expect(r.status).toBe('ended');
+    expect(r.end_reason).toBe('sleep_declined');
+    // Second call matches nothing (no longer paused) → 0 rows.
+    expect(store.endSleepPausedSession('s1', clock.now(), 'sleep_declined')).toBe(0);
+    // Never-paused session → also 0.
+    store.createSession({ id: 's2', mode: 'meeting', started_at: clock.now() });
+    expect(store.endSleepPausedSession('s2', clock.now(), 'sleep_declined')).toBe(0);
   });
 
   it('deleteSession cascades to chunks + transcripts', () => {

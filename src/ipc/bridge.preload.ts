@@ -55,6 +55,8 @@ const electronAPI = {
     dictationLimitDismiss: () => invoke(REQUEST.REC_DICTATION_LIMIT_DISMISS, {}),
     resumeAccept: (input: RequestPayloads[typeof REQUEST.RESUME_ACCEPT]['input']) =>
       invoke(REQUEST.RESUME_ACCEPT, input),
+    resumeDecline: (input: RequestPayloads[typeof REQUEST.RESUME_DECLINE]['input']) =>
+      invoke(REQUEST.RESUME_DECLINE, input),
   },
   meeting: {
     accept: (input: RequestPayloads[typeof REQUEST.MEETING_ACCEPT]['input']) =>

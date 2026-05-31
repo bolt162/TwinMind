@@ -43,6 +43,9 @@ export interface SessionRow {
   created_at: number;
   synced_at: number | null;
   remote_id: string | null;
+  /** Epoch ms the session entered a paused state (sleep or device-loss); NULL
+   *  while active/ended or on pre-0007 rows. Drives the auto-end age window. */
+  paused_at: number | null;
   /** Lifecycle of the per-meeting summary call. NULL for non-meeting / not-yet-attempted. */
   summary_status: SummaryStatus | null;
   /** Backend-assigned summary id from the response; null when not completed. */
@@ -222,19 +225,33 @@ export class JobStore {
     if (r.changes !== 1) throw new Error(`endSession: session ${id} not found`);
   }
 
-  /** Mark a session as paused_by_sleep (§7.10); ended_at stays null. */
-  markSessionPausedBySleep(id: string): void {
-    const r = this.stmts.pauseSessionForSleep.run({ id });
+  /** Mark a session as paused_by_sleep (§7.10); ended_at stays null,
+   *  `paused_at` is stamped with `now` so the auto-end window measures
+   *  time-since-pause rather than time-since-start. */
+  markSessionPausedBySleep(id: string, now: number): void {
+    const r = this.stmts.pauseSessionForSleep.run({ id, now });
     if (r.changes !== 1) throw new Error(`markSessionPausedBySleep: session ${id} not active`);
   }
 
   /** Mark a session as paused_by_device_loss; ended_at stays null. Same
-   *  shape as sleep-pause; resumable via `markSessionActive`. */
-  markSessionPausedByDeviceLoss(id: string): void {
-    const r = this.stmts.pauseSessionForDeviceLoss.run({ id });
+   *  shape as sleep-pause; resumable via `markSessionActive`. Stamps
+   *  `paused_at` for the same windowing reason. */
+  markSessionPausedByDeviceLoss(id: string, now: number): void {
+    const r = this.stmts.pauseSessionForDeviceLoss.run({ id, now });
     if (r.changes !== 1) {
       throw new Error(`markSessionPausedByDeviceLoss: session ${id} not active`);
     }
+  }
+
+  /**
+   * End a session that is currently `paused_by_sleep` (user declined the
+   * resume prompt, the prompt timed out, or the resume window expired on
+   * wake). CAS on the paused state, so it's a safe no-op (returns 0) if the
+   * session was already resumed or ended by another path. Returns the row
+   * count touched.
+   */
+  endSleepPausedSession(id: string, now: number, reason: string): number {
+    return this.stmts.endSleepPausedSession.run({ id, now, reason }).changes;
   }
 
   /** Resume a paused session — flips status back to 'active'. Accepts either
@@ -937,14 +954,20 @@ export class JobStore {
         WHERE id=@id AND status='active'
       `),
       pauseSessionForSleep: this.db.prepare(`
-        UPDATE sessions SET status='paused_by_sleep' WHERE id=@id AND status='active'
+        UPDATE sessions SET status='paused_by_sleep', paused_at=@now
+        WHERE id=@id AND status='active'
       `),
       pauseSessionForDeviceLoss: this.db.prepare(`
-        UPDATE sessions SET status='paused_by_device_loss' WHERE id=@id AND status='active'
+        UPDATE sessions SET status='paused_by_device_loss', paused_at=@now
+        WHERE id=@id AND status='active'
       `),
       resumeSession: this.db.prepare(`
-        UPDATE sessions SET status='active'
+        UPDATE sessions SET status='active', paused_at=NULL
         WHERE id=@id AND status IN ('paused_by_sleep','paused_by_device_loss')
+      `),
+      endSleepPausedSession: this.db.prepare(`
+        UPDATE sessions SET status='ended', ended_at=@now, end_reason=@reason
+        WHERE id=@id AND status='paused_by_sleep'
       `),
       updateSessionTitle: this.db.prepare(`
         UPDATE sessions SET title=@title WHERE id=@id
@@ -981,12 +1004,12 @@ export class JobStore {
       autoEndStaleSleepPaused: this.db.prepare(`
         UPDATE sessions
         SET status='ended', ended_at=@now, end_reason='sleep_timeout'
-        WHERE status='paused_by_sleep' AND started_at < @threshold
+        WHERE status='paused_by_sleep' AND COALESCE(paused_at, started_at) < @threshold
       `),
       autoEndStaleDeviceLossPaused: this.db.prepare(`
         UPDATE sessions
         SET status='ended', ended_at=@now, end_reason='device_lost_timeout'
-        WHERE status='paused_by_device_loss' AND started_at < @threshold
+        WHERE status='paused_by_device_loss' AND COALESCE(paused_at, started_at) < @threshold
       `),
       // Crash recovery: any session still 'active' at startup is by
       // definition orphaned — the orchestrator only writes 'active' while

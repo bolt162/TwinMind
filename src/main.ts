@@ -224,6 +224,16 @@ let accessibilityWatcher: AccessibilityWatcher | null = null;
 let onboardingComplete = false;
 
 /**
+ * Safety net for the sleep-resume prompt: armed when we show the HUD resume
+ * banner and fires after the remaining resume window if the user neither
+ * resumes nor dismisses (e.g. the HUD was torn down, so RESUME_DECLINE never
+ * arrives). On fire it ends the still-paused session so it can't linger in
+ * `paused_by_sleep`. Cleared on RESUME_ACCEPT / RESUME_DECLINE and re-armed on
+ * each new prompt.
+ */
+let sleepResumeSafetyTimer: NodeJS.Timeout | null = null;
+
+/**
  * Set by HOTKEY_CAPTURE_BEGIN. While non-null, the Globe (Fn) handler
  * forwards Fn down/up events here as HOTKEY_CAPTURE_KEY pushes instead of
  * running them through the gesture recognizer.
@@ -533,6 +543,29 @@ function ensureMicGrantedOrBanner(mode: 'dictation' | 'meeting'): boolean {
     }
   }
   return false;
+}
+
+/** Cancel any pending sleep-resume safety timer. Idempotent. */
+function clearSleepResumeSafetyTimer(): void {
+  if (sleepResumeSafetyTimer !== null) {
+    clearTimeout(sleepResumeSafetyTimer);
+    sleepResumeSafetyTimer = null;
+  }
+}
+
+/**
+ * Arm the sleep-resume safety timer: after `remainingMs`, if the session is
+ * still paused (the user neither resumed nor dismissed), end it so it can't
+ * linger in `paused_by_sleep`. `endSleepPaused` is idempotent, so a resume or
+ * decline in the meantime makes the eventual fire a harmless no-op.
+ */
+function armSleepResumeSafetyTimer(sessionId: string, remainingMs: number): void {
+  clearSleepResumeSafetyTimer();
+  const delay = Math.max(0, remainingMs);
+  sleepResumeSafetyTimer = setTimeout(() => {
+    sleepResumeSafetyTimer = null;
+    composed?.orchestrator.endSleepPaused(sessionId, 'sleep_timeout');
+  }, delay);
 }
 
 function wireIpc(b: IpcBridgeMain): void {
@@ -974,14 +1007,36 @@ function wireIpc(b: IpcBridgeMain): void {
     return {};
   });
   // ── In-app sleep/resume prompt (replaces the old system notification) ──
-  // Fired by the HUD's resume banner "Resume" button. Starts a fresh meeting
-  // titled from the paused session. "End" / timeout never reach main — the
-  // HUD just clears the banner.
+  // Fired by the HUD's resume banner "Resume" button. Continues the SAME
+  // paused session (id/mode/timeline preserved) via resumeFromSleep — no
+  // longer a fresh meeting. "End" / 60s timeout come back via RESUME_DECLINE.
   b.handle(REQUEST.RESUME_ACCEPT, ({ sessionId }) => {
     const c = requireComposed();
-    if (!ensureMicGrantedOrBanner('meeting')) return {};
-    c.orchestrator.startMeeting({ title: `Resumed from ${sessionId.slice(0, 8)}` });
+    clearSleepResumeSafetyTimer();
+    const pending = c.orchestrator.peekSleepResume();
+    if (!pending) {
+      c.logger.warn('RESUME_ACCEPT: no pending sleep-resume session', { sessionId });
+      return {};
+    }
+    if (pending.sessionId !== sessionId) {
+      c.logger.warn('RESUME_ACCEPT: sessionId mismatch', {
+        requested: sessionId,
+        pending: pending.sessionId,
+      });
+    }
+    // Gate on the mic permission with the ORIGINAL mode (a dictation resumes
+    // as a dictation). If it's been revoked while asleep, the banner is shown
+    // and the paused session is left intact for another attempt.
+    if (!ensureMicGrantedOrBanner(pending.mode)) return {};
+    c.orchestrator.resumeFromSleep();
     hud?.revealOnActiveDisplay();
+    return {};
+  });
+  // Fired by the HUD's resume banner "End" button or its 60s timeout. Ends the
+  // paused session so it doesn't sit in `paused_by_sleep` forever. Idempotent.
+  b.handle(REQUEST.RESUME_DECLINE, ({ sessionId }) => {
+    clearSleepResumeSafetyTimer();
+    requireComposed().orchestrator.endSleepPaused(sessionId, 'sleep_declined');
     return {};
   });
   b.handle(REQUEST.REC_RESUME_FROM_DEVICE_LOSS, ({ sessionId, deviceId }) => {
@@ -1388,10 +1443,14 @@ function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
   });
   power.onResumePrompt((e) => {
     // In-app resume prompt: show the HUD's resume banner instead of a macOS
-    // system notification. The user's "Resume" click comes back via
-    // RESUME_ACCEPT (which starts a fresh meeting); "End" / 60s timeout are
-    // handled entirely in the HUD (the paused session is left for recovery,
-    // matching the prior behavior).
+    // system notification. "Resume" comes back via RESUME_ACCEPT (resumes the
+    // same session); "End" / 60s timeout via RESUME_DECLINE (ends it).
+    //
+    // Always arm the safety timer first, even if the HUD is missing: if no
+    // banner ever shows (HUD torn down), the user can't decline, so this is
+    // the only thing that keeps the session from lingering in paused_by_sleep
+    // until the next app launch's recovery sweep.
+    armSleepResumeSafetyTimer(e.sessionId, e.remainingMs);
     if (!bridge || !hud) return;
     try {
       bridge.broadcast(hud.webContents(), PUSH.RESUME_PROMPT, { sessionId: e.sessionId });

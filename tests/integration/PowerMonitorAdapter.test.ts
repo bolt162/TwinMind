@@ -68,13 +68,34 @@ describe('PowerMonitorAdapter', () => {
     expect(row.ended_at).toBeNull();
   });
 
-  it('emits a resume_prompt on wake', () => {
+  it('emits a resume_prompt (with remainingMs) on wake within the window', () => {
     h.orchestrator.startMeeting();
     h.pm.fire('suspend');
     const cb = vi.fn();
     h.adapter.onResumePrompt(cb);
     h.pm.fire('resume');
     expect(cb).toHaveBeenCalledTimes(1);
+    expect(cb.mock.calls[0]![0]).toMatchObject({ remainingMs: expect.any(Number) });
+  });
+
+  it('does NOT prompt on a stale wake — ends the session in place instead', () => {
+    const sessionId = h.orchestrator.startMeeting();
+    h.pm.fire('suspend');
+    h.clock.advance(31 * 60 * 1000); // past the 30-min resume window
+    const cb = vi.fn();
+    h.adapter.onResumePrompt(cb);
+    h.pm.fire('resume');
+    expect(cb).not.toHaveBeenCalled();
+    const row = h.store.getSession(sessionId)!;
+    expect(row.status).toBe('ended');
+    expect(row.end_reason).toBe('sleep_timeout');
+  });
+
+  it('resume with no paused session is a silent no-op', () => {
+    const cb = vi.fn();
+    h.adapter.onResumePrompt(cb);
+    h.pm.fire('resume');
+    expect(cb).not.toHaveBeenCalled();
   });
 
   it('is a no-op on lock-screen + unlock-screen', () => {

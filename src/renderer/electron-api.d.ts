@@ -20,6 +20,9 @@ declare global {
         resumeAccept(
           input: RequestPayloads['recording.resumeAccept']['input'],
         ): Promise<Record<string, never>>;
+        resumeDecline(
+          input: RequestPayloads['recording.resumeDecline']['input'],
+        ): Promise<Record<string, never>>;
       };
       readonly meeting: {
         accept(
