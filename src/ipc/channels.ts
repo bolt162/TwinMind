@@ -81,6 +81,14 @@ export const PUSH = {
    * Home page banner.
    */
   UPDATE_STATE_CHANGED: 'update_state_changed',
+  /**
+   * Broadcast when the user's "hide the floating button" preference changes
+   * (machine-scoped, persisted in GlobalDb). Sent on every change so the
+   * surface that DIDN'T originate it stays in sync — toggling from the tray
+   * updates the Settings toggle, and vice-versa. Carries the new `hidden`
+   * value; the HUD window's own visibility is applied directly in main.
+   */
+  HUD_VISIBILITY_CHANGED: 'hud_visibility_changed',
 } as const;
 export type PushChannel = (typeof PUSH)[keyof typeof PUSH];
 
@@ -177,6 +185,10 @@ export const REQUEST = {
   UPDATE_CHECK_NOW: 'update.checkNow',
   /** Restart-and-install. Refuses with `recording_active` if a session is live. */
   UPDATE_QUIT_AND_INSTALL: 'update.quitAndInstall',
+  /** Read the current floating-button hidden preference (machine-scoped). */
+  HUD_VISIBILITY_GET: 'hud.visibilityGet',
+  /** Set the floating-button hidden preference (machine-scoped). */
+  HUD_VISIBILITY_SET: 'hud.visibilitySet',
 } as const;
 export type RequestChannel = (typeof REQUEST)[keyof typeof REQUEST];
 
@@ -797,6 +809,16 @@ export interface WizardGetStatusOutput {
   readonly onboardingCompletedAt: number | null;
 }
 
+/**
+ * Floating-button (HUD) hidden preference. `hidden: true` suppresses the idle
+ * pill; active states (recording / processing / banners) still force the HUD
+ * visible. Shared shape for HUD_VISIBILITY_GET output, HUD_VISIBILITY_SET
+ * input, and the HUD_VISIBILITY_CHANGED push.
+ */
+export interface HudVisibilityState {
+  readonly hidden: boolean;
+}
+
 // ─── Channel → payload map (compile-time directory) ─────────────────────────
 
 /** Push events: channel name → broadcast payload type. */
@@ -821,6 +843,7 @@ export interface PushPayloads {
   [PUSH.ACCESSIBILITY_LOST]: AccessibilityLost;
   [PUSH.HUD_CLIPBOARD_TOAST]: Empty;
   [PUSH.UPDATE_STATE_CHANGED]: UpdateStateChanged;
+  [PUSH.HUD_VISIBILITY_CHANGED]: HudVisibilityState;
 }
 
 /** Request channels: channel name → { input, output } pair. */
@@ -927,4 +950,6 @@ export interface RequestPayloads {
       readonly error?: 'recording_active' | 'not_ready';
     };
   };
+  [REQUEST.HUD_VISIBILITY_GET]: { input: Empty; output: HudVisibilityState };
+  [REQUEST.HUD_VISIBILITY_SET]: { input: HudVisibilityState; output: Empty };
 }

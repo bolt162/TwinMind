@@ -116,11 +116,40 @@ export class FloatingHudWindow {
   private edgeAnchorPusher: ((anchor: HudEdgeAnchor) => void) | null = null;
   /** Cache so we don't fire EDGE_ANCHOR pushes when nothing changed. */
   private lastEdgeAnchor: HudEdgeAnchor | null = null;
+  /**
+   * The user's "hide the floating button" preference (tray / Settings toggle,
+   * persisted machine-scoped in GlobalDb). When true we suppress the HUD — but
+   * ONLY while it's in an idle visual state. Any active state (recording /
+   * processing / banners) force-shows it via `applyVisibility`, and it re-hides
+   * when the state returns to idle. Seeded from the constructor so a restart
+   * honors the last preference with no flash.
+   */
+  private userHidden = false;
+  /**
+   * Onboarding gate, distinct from `userHidden`. The HUD is "released" (allowed
+   * to be visible at all) once onboarding is complete — either it already was
+   * at construction (`initiallyVisible`), or main calls `revealOnActiveDisplay`
+   * when the wizard finishes. Until released, `applyVisibility` is a no-op so
+   * the renderer reporting its visual state during onboarding can't surface the
+   * HUD. After release this stays true for the process lifetime.
+   */
+  private released = false;
 
   /** Construct, position on the cursor's display, and load the HUD HTML.
-   *  Set `initiallyVisible=false` to keep the window hidden after load — main
-   *  reveals it later (used to suppress the HUD during onboarding). */
-  constructor(preloadPath: string, htmlPath: string, devUrl?: string, initiallyVisible = true) {
+   *  `initiallyVisible=false` keeps the window hidden after load — main reveals
+   *  it later (used to suppress the HUD during onboarding). `userHidden=true`
+   *  is the orthogonal persisted "hide the floating button" preference; when
+   *  set, the idle pill stays hidden even after onboarding, but active states
+   *  (recording / banners) still force-show via `applyVisibility`. */
+  constructor(
+    preloadPath: string,
+    htmlPath: string,
+    devUrl?: string,
+    initiallyVisible = true,
+    userHidden = false,
+  ) {
+    this.userHidden = userHidden;
+    this.released = initiallyVisible;
     this.win = new BrowserWindow({
       width: HUD_WIDTH,
       height: HUD_HEIGHT,
@@ -200,7 +229,12 @@ export class FloatingHudWindow {
     }
 
     this.placeOnActiveDisplay();
-    if (initiallyVisible) {
+    // Show on first paint only when onboarding allows it AND the user hasn't
+    // hidden the floating button. An active visual state can still force it
+    // visible later via `applyVisibility` (the renderer reports state once it
+    // mounts), so a hidden HUD that cold-launches into a recovered recording
+    // will surface correctly.
+    if (initiallyVisible && !this.userHidden) {
       this.win.once('ready-to-show', () => this.win.show());
     }
 
@@ -223,16 +257,63 @@ export class FloatingHudWindow {
    * every subsequent reveal.
    */
   revealOnActiveDisplay(): void {
+    if (this.win.isDestroyed()) return;
+    // A reveal request means onboarding is over (or never gated this launch):
+    // release the HUD so visibility is henceforth governed by user-hide + state.
+    this.released = true;
+    // Re-place if lost (hidden / off-screen / on a now-disconnected display)
+    // BEFORE deciding to show, so applyVisibility shows it in the right spot.
     if (!this.win.isVisible() || !this.isOnAnyDisplay()) {
       this.placeOnActiveDisplay();
     }
-    if (!this.win.isVisible()) this.win.show();
+    // Actual show/hide is governed centrally: a reveal request can't override
+    // the user's hide preference while the HUD is idle. If an active state is
+    // current (or the user hasn't hidden it), this shows; otherwise no-op.
+    this.applyVisibility();
   }
 
   /** True iff the HUD's current bounds intersect at least one display. */
   private isOnAnyDisplay(): boolean {
     const bounds = this.win.getBounds();
     return screen.getAllDisplays().some((d) => intersects(d.workArea, bounds));
+  }
+
+  /**
+   * Set the persisted "hide the floating button" preference. Hiding only
+   * suppresses the idle pill — an active state keeps the HUD visible until it
+   * returns to idle (see `applyVisibility`). Idempotent.
+   */
+  setUserHidden(hidden: boolean): void {
+    if (this.userHidden === hidden) return;
+    this.userHidden = hidden;
+    this.applyVisibility();
+  }
+
+  /** Current value of the hide preference (source of truth lives in GlobalDb). */
+  isUserHidden(): boolean {
+    return this.userHidden;
+  }
+
+  /**
+   * Central show/hide decision. The HUD is visible when EITHER the user hasn't
+   * hidden it, OR the current visual state is "active" (anything that isn't the
+   * idle pill — recording, processing, and all banners). This is the single
+   * chokepoint every visibility path funnels through, so a hidden button still
+   * surfaces for recordings/alerts and auto-hides the moment it returns to idle.
+   */
+  private applyVisibility(): void {
+    if (this.win.isDestroyed()) return;
+    // Until released (onboarding complete), the HUD stays as main left it —
+    // hidden. The renderer reporting a visual state must not surface it.
+    if (!this.released) return;
+    const shouldShow = !this.userHidden || isActiveVisual(this.currentVisual);
+    const isVisible = this.win.isVisible();
+    if (shouldShow && !isVisible) {
+      if (!this.isOnAnyDisplay()) this.placeOnActiveDisplay();
+      this.win.show();
+    } else if (!shouldShow && isVisible) {
+      this.win.hide();
+    }
   }
 
   hide(): void {
@@ -307,6 +388,10 @@ export class FloatingHudWindow {
       this.win.setPosition(target.x, target.y);
       this.maybePushEdgeAnchor(target.x, target.y);
     }
+    // Reconcile visibility with the new state: when the user has hidden the
+    // button, an active state (recording / processing / banner) force-shows
+    // the HUD and a return to idle re-hides it. No-op when not hidden.
+    this.applyVisibility();
   }
 
   /** Compute + diff + push edge anchor; cheap no-op when unchanged. */
@@ -378,6 +463,24 @@ export class FloatingHudWindow {
     const stillOnScreen = displays.some((d) => intersects(d.workArea, bounds));
     if (!stillOnScreen) this.placeOnActiveDisplay();
   }
+}
+
+/**
+ * Idle-like visual states: the small dot, its hover expansion, and the
+ * transient "Copied ✓" toast. These are the only states a hidden floating
+ * button stays suppressed in — everything else (recording, processing, and
+ * every banner) is "active" and force-shows the HUD. Centralized here so the
+ * hide rule has one definition.
+ */
+const IDLE_LIKE_VISUALS: ReadonlySet<HudPillVisual> = new Set<HudPillVisual>([
+  'idle',
+  'hoverIdle',
+  'copiedToast',
+]);
+
+/** True iff `visual` should force a hidden HUD back into view. */
+function isActiveVisual(visual: HudPillVisual): boolean {
+  return !IDLE_LIKE_VISUALS.has(visual);
 }
 
 /** True iff `a` and `b` share at least one pixel. */

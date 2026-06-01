@@ -120,6 +120,11 @@ const electronAPI = {
     setVisualState: (input: RequestPayloads[typeof REQUEST.HUD_SET_VISUAL_STATE]['input']) =>
       invoke(REQUEST.HUD_SET_VISUAL_STATE, input),
   },
+  hudVisibility: {
+    get: () => invoke(REQUEST.HUD_VISIBILITY_GET, {}),
+    set: (input: RequestPayloads[typeof REQUEST.HUD_VISIBILITY_SET]['input']) =>
+      invoke(REQUEST.HUD_VISIBILITY_SET, input),
+  },
   main: {
     showSessionsTab: () => invoke(REQUEST.MAIN_SHOW_SESSIONS_TAB, {}),
     showHome: () => invoke(REQUEST.MAIN_SHOW_HOME, {}),
@@ -201,6 +206,9 @@ const electronAPI = {
     updateStateChanged: (
       cb: (e: PushPayloads[typeof PUSH.UPDATE_STATE_CHANGED]) => void,
     ) => subscribe(PUSH.UPDATE_STATE_CHANGED, cb),
+    hudVisibilityChanged: (
+      cb: (e: PushPayloads[typeof PUSH.HUD_VISIBILITY_CHANGED]) => void,
+    ) => subscribe(PUSH.HUD_VISIBILITY_CHANGED, cb),
   },
 } as const;
 

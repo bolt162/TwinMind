@@ -1,9 +1,10 @@
 /**
- * TrayManager — macOS menu-bar icon with a two-item menu.
+ * TrayManager — macOS menu-bar icon with a small menu.
  *
- *   Home              → opens the main window on the current Space.
+ *   Home                  → opens the main window on the current Space.
+ *   ✓ Show Floating Button → toggles the floating HUD pill (checkbox).
  *   ─────────────
- *   Quit TwinMind     → terminates the app via the normal before-quit path.
+ *   Quit TwinMind         → terminates the app via the normal before-quit path.
  *
  * Icon: loaded from a real PNG file in `resources/tray/` (16×16 + 32×32 @2x).
  * Falls back to a runtime-generated black-dot bitmap so dev environments
@@ -23,6 +24,18 @@ import { type Logger, noopLogger } from '@core/observability/Logger';
 export interface TrayManagerDeps {
   /** Opens the main window's Home tab. Provided by main.ts. */
   readonly onOpenHome: () => void;
+  /**
+   * Current "hide the floating button" preference, read fresh each time the
+   * menu is (re)built so the checkbox reflects the source of truth (GlobalDb)
+   * even after a change that originated in Settings.
+   */
+  readonly isFloatingButtonHidden: () => boolean;
+  /**
+   * Flip the floating-button preference. main.ts routes this through the same
+   * applier the Settings toggle uses (persist + apply to HUD + refreshMenu +
+   * broadcast), so the two surfaces stay in sync.
+   */
+  readonly onToggleFloatingButton: () => void;
   /** Logger for diagnosing init failures in the field. */
   readonly logger?: Logger;
 }
@@ -78,11 +91,29 @@ export class TrayManager {
     this.tray = null;
   }
 
+  /**
+   * Rebuild the context menu so the "Show Floating Button" checkmark reflects
+   * the current preference. Called after a toggle from EITHER surface (tray or
+   * Settings). No-op before init. macOS reads the context menu when it opens,
+   * so rebuilding on change is sufficient.
+   */
+  refreshMenu(): void {
+    if (!this.tray) return;
+    this.tray.setContextMenu(this.buildMenu());
+  }
+
   private buildMenu(): Menu {
     return Menu.buildFromTemplate([
       {
         label: 'Home',
         click: () => this.deps.onOpenHome(),
+      },
+      {
+        // checked = floating button SHOWN = NOT hidden.
+        label: 'Show Floating Button',
+        type: 'checkbox',
+        checked: !this.deps.isFloatingButtonHidden(),
+        click: () => this.deps.onToggleFloatingButton(),
       },
       { type: 'separator' },
       {

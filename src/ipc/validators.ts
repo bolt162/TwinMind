@@ -260,6 +260,10 @@ const updateQuitAndInstallOutput = z.object({
   error: z.enum(['recording_active', 'not_ready']).optional(),
 });
 
+// Floating-button hidden preference — shared by the GET output, SET input, and
+// the CHANGED push.
+const hudVisibilityState = z.object({ hidden: z.boolean() });
+
 /** Map of push channel → payload schema. Used by `bridge.main.broadcast()`. */
 export const PushSchemas = {
   [PUSH.RECORDING_STATE]: recordingStateChanged,
@@ -290,6 +294,7 @@ export const PushSchemas = {
   }),
   [PUSH.HUD_CLIPBOARD_TOAST]: z.object({}).strict(),
   [PUSH.UPDATE_STATE_CHANGED]: updateStateChanged,
+  [PUSH.HUD_VISIBILITY_CHANGED]: hudVisibilityState,
 } as const;
 
 // ─── REQUEST schemas (input + output per channel) ────────────────────────────
@@ -514,6 +519,8 @@ export const RequestSchemas = {
   [REQUEST.UPDATE_GET_STATE]: { input: empty, output: updateStateChanged },
   [REQUEST.UPDATE_CHECK_NOW]: { input: empty, output: empty },
   [REQUEST.UPDATE_QUIT_AND_INSTALL]: { input: empty, output: updateQuitAndInstallOutput },
+  [REQUEST.HUD_VISIBILITY_GET]: { input: empty, output: hudVisibilityState },
+  [REQUEST.HUD_VISIBILITY_SET]: { input: hudVisibilityState, output: empty },
 } as const;
 
 export type RequestChannelName = keyof typeof RequestSchemas;

@@ -1126,6 +1126,16 @@ function wireIpc(b: IpcBridgeMain): void {
     hud?.setVisualState(visual);
     return {};
   });
+  // Floating-button hide/show preference (machine-scoped GlobalDb). GET seeds
+  // the Settings toggle; SET routes through the one applier shared with the
+  // tray menu so both surfaces (and the HUD itself) stay in sync.
+  b.handle(REQUEST.HUD_VISIBILITY_GET, () => ({
+    hidden: requireShell().globalDb.getFloatingButtonHidden(),
+  }));
+  b.handle(REQUEST.HUD_VISIBILITY_SET, ({ hidden }) => {
+    applyFloatingButtonHidden(hidden);
+    return {};
+  });
   b.handle(REQUEST.DATA_DELETE_EVERYTHING, async () => {
     const c = requireComposed();
     c.logger.warn('data.deleteEverything invoked — full nuke for this user');
@@ -2025,6 +2035,31 @@ function broadcastHotkeyChanged(primary: Hotkey | null, meeting: Hotkey | null):
   }
 }
 
+/**
+ * Single applier for the "hide the floating button" preference, shared by the
+ * tray checkbox and the Settings toggle (HUD_VISIBILITY_SET). Persists the
+ * machine-scoped flag, applies it to the live HUD window, refreshes the tray
+ * checkmark, and broadcasts the change so the OTHER surface (whichever didn't
+ * originate it) updates without polling. Idempotent at the GlobalDb level.
+ */
+function applyFloatingButtonHidden(hidden: boolean): void {
+  requireShell().globalDb.setFloatingButtonHidden(hidden);
+  hud?.setUserHidden(hidden);
+  tray?.refreshMenu();
+  broadcastFloatingButtonHidden(hidden);
+}
+
+function broadcastFloatingButtonHidden(hidden: boolean): void {
+  if (!bridge) return;
+  for (const w of BrowserWindow.getAllWindows()) {
+    try {
+      bridge.broadcast(w.webContents, PUSH.HUD_VISIBILITY_CHANGED, { hidden });
+    } catch {
+      /* renderer gone */
+    }
+  }
+}
+
 function broadcastSummaryState(
   sessionId: string,
   status: 'pending' | 'completed' | 'failed',
@@ -2497,12 +2532,16 @@ app.whenReady().then(async () => {
     }
   }
 
-  // 7. Create the HUD + main window + tray. HUD honors `onboardingComplete`.
+  // 7. Create the HUD + main window + tray. HUD honors `onboardingComplete`
+  // (suppressed during onboarding) AND the persisted "hide floating button"
+  // preference (machine-scoped) — orthogonal gates, so a hidden button stays
+  // hidden across restarts with no flash.
   hud = new FloatingHudWindow(
     PRELOAD_PATH,
     HUD_HTML,
     process.env.NODE_ENV === 'development' ? HUD_DEV_URL : undefined,
     onboardingComplete,
+    shell.globalDb.getFloatingButtonHidden(),
   );
   // Wire the edge-anchor pusher so the HUD can tell the renderer to flip
   // the hover-group expansion direction when the pill hugs a screen edge.
@@ -2543,7 +2582,13 @@ app.whenReady().then(async () => {
     notificationCenter?.rebroadcast();
   });
   mainWindow = createMainWindow();
-  tray = new TrayManager({ onOpenHome: () => openHome(), logger: shell.logger });
+  tray = new TrayManager({
+    onOpenHome: () => openHome(),
+    isFloatingButtonHidden: () => requireShell().globalDb.getFloatingButtonHidden(),
+    onToggleFloatingButton: () =>
+      applyFloatingButtonHidden(!requireShell().globalDb.getFloatingButtonHidden()),
+    logger: shell.logger,
+  });
   tray.init();
 
   // 8. Broadcast initial auth + update state once the renderer can subscribe.

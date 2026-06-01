@@ -15,7 +15,7 @@ function setup() {
 describe('GlobalDb — schema', () => {
   it('applies the initial migration', () => {
     const { db } = setup();
-    expect(getDbVersion(db)).toBe(1);
+    expect(getDbVersion(db)).toBe(2);
     const tables = db
       .prepare(`SELECT name FROM sqlite_master WHERE type='table' ORDER BY name`)
       .all()
@@ -34,7 +34,7 @@ describe('GlobalDb — schema', () => {
   it('is idempotent — re-running prepareDatabase is a no-op', () => {
     const { db } = setup();
     prepareDatabase(db, GLOBAL_MIGRATIONS);
-    expect(getDbVersion(db)).toBe(1);
+    expect(getDbVersion(db)).toBe(2);
   });
 });
 
@@ -200,5 +200,27 @@ describe('GlobalDb — wizard', () => {
     store.setOnboardingCompletedAt(clock.now());
     const store2 = new GlobalDb(db, clock);
     expect(store2.getOnboardingCompletedAt()).toBe(clock.now());
+  });
+});
+
+describe('GlobalDb — floating-button visibility', () => {
+  it('defaults to NOT hidden (button shown)', () => {
+    const { store } = setup();
+    expect(store.getFloatingButtonHidden()).toBe(false);
+  });
+
+  it('set / get round-trip both ways', () => {
+    const { store } = setup();
+    store.setFloatingButtonHidden(true);
+    expect(store.getFloatingButtonHidden()).toBe(true);
+    store.setFloatingButtonHidden(false);
+    expect(store.getFloatingButtonHidden()).toBe(false);
+  });
+
+  it('persists across reopens of the same DB (restart-survival)', () => {
+    const { db, store, clock } = setup();
+    store.setFloatingButtonHidden(true);
+    const store2 = new GlobalDb(db, clock);
+    expect(store2.getFloatingButtonHidden()).toBe(true);
   });
 });

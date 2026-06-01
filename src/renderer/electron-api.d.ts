@@ -95,6 +95,12 @@ declare global {
           input: RequestPayloads['hud.setVisualState']['input'],
         ): Promise<Record<string, never>>;
       };
+      readonly hudVisibility: {
+        get(): Promise<RequestPayloads['hud.visibilityGet']['output']>;
+        set(
+          input: RequestPayloads['hud.visibilitySet']['input'],
+        ): Promise<Record<string, never>>;
+      };
       readonly main: {
         showSessionsTab(): Promise<Record<string, never>>;
         showHome(): Promise<Record<string, never>>;
@@ -189,6 +195,9 @@ declare global {
         ): () => void;
         updateStateChanged(
           cb: (e: PushPayloads['update_state_changed']) => void,
+        ): () => void;
+        hudVisibilityChanged(
+          cb: (e: PushPayloads['hud_visibility_changed']) => void,
         ): () => void;
       };
     };

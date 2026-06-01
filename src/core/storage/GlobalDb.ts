@@ -389,6 +389,35 @@ export class GlobalDb {
     this.db.prepare(`DELETE FROM kv WHERE k = 'fn_usage_type_saved'`).run();
   }
 
+  // ─── Floating-button (HUD) visibility ─────────────────────────────────────
+
+  /**
+   * Whether the user has hidden the floating HUD button. Machine-scoped (the
+   * HUD + tray are machine-scoped), so the preference is available at HUD
+   * construction time — which is what makes "stay hidden after restart" work
+   * with no flash and no dependency on a signed-in user. Default false (shown).
+   *
+   * Note: "hidden" only suppresses the idle pill — `FloatingHudWindow` still
+   * force-shows the HUD for any active state (recording / processing / banners)
+   * and re-hides it when the state returns to idle.
+   */
+  getFloatingButtonHidden(): boolean {
+    const row = this.db
+      .prepare(`SELECT v FROM kv WHERE k = 'floating_button_hidden'`)
+      .get() as { v: string } | undefined;
+    return row?.v === '1';
+  }
+
+  /** Persist the floating-button hidden preference. */
+  setFloatingButtonHidden(hidden: boolean): void {
+    this.db
+      .prepare(
+        `INSERT INTO kv (k, v, updated_at) VALUES ('floating_button_hidden', ?, ?)
+         ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at`,
+      )
+      .run(hidden ? '1' : '0', this.clock.now());
+  }
+
   // ─── Lifecycle ────────────────────────────────────────────────────────────
 
   /** Close the underlying connection. App-shutdown only. */

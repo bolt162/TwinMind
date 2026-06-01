@@ -84,6 +84,10 @@ export function SettingsPage() {
         />
       </Section>
 
+      <Section title="Floating button">
+        <FloatingButtonToggle />
+      </Section>
+
       <Section title="Hotkeys">
         <div className="space-y-1">
           <span className="block text-sm">Dictation hotkey</span>
@@ -385,6 +389,59 @@ function Section({ title, children }: { title: string; children: React.ReactNode
       <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-400">{title}</h2>
       <div className="space-y-3">{children}</div>
     </section>
+  );
+}
+
+/**
+ * Floating-button show/hide toggle. Unlike the other Settings rows this isn't
+ * part of per-user AppSettings — the preference is machine-scoped (it lives in
+ * GlobalDb alongside the tray), so it reads/writes via the dedicated
+ * `hudVisibility` IPC and subscribes to `hudVisibilityChanged` to stay in sync
+ * with the tray-menu checkbox in real time. `checked` = button SHOWN.
+ */
+function FloatingButtonToggle() {
+  const [shown, setShown] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void window.electronAPI.hudVisibility
+      .get()
+      .then((r) => {
+        if (!cancelled) setShown(!r.hidden);
+      })
+      .catch(() => {
+        /* transient; leave loading until a later push or retry */
+      });
+    // Live-sync with the tray menu: when the user toggles from the tray, main
+    // broadcasts the new value and we mirror it here.
+    const unsub = window.electronAPI.on.hudVisibilityChanged((e) => {
+      if (!cancelled) setShown(!e.hidden);
+    });
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, []);
+
+  const onChange = (next: boolean) => {
+    setShown(next); // optimistic; the broadcast will confirm
+    void window.electronAPI.hudVisibility.set({ hidden: !next }).catch(() => {});
+  };
+
+  return (
+    <div className="space-y-1">
+      <Toggle
+        testId="settings-floating-button-shown"
+        label="Show the floating button"
+        checked={shown ?? true}
+        onChange={onChange}
+      />
+      <span className="block text-xs text-zinc-500">
+        The floating pill at the bottom of your screen. Hiding it keeps your
+        hotkeys working — it still appears automatically while recording (and
+        for alerts), then hides again when idle.
+      </span>
+    </div>
   );
 }
 
