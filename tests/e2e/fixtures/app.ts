@@ -443,6 +443,7 @@ function makeTestApp(
     await main.getByTestId('onboarding-mic-next').click();
     await main.getByTestId('onboarding-audiocap-next').click();
     await main.getByTestId('onboarding-accessibility-next').click();
+    await main.getByTestId('onboarding-hotkey-next').click();
     await main.getByTestId('onboarding-done-button').click();
   };
 
