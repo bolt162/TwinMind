@@ -44,7 +44,7 @@ export function Layout({ tab, onTabChange, children }: LayoutProps) {
         <div className="flex items-center justify-between">
           <h1 className="text-sm font-semibold tracking-tight text-zinc-200">TwinMind</h1>
           <div className="flex items-center gap-2">
-            {/* Renders only when an update is ready; sits left of View Web. */}
+            {/* Renders only when an update is ready; sits left of View All Memories. */}
             <UpdateButton />
             <button
               type="button"
@@ -52,10 +52,10 @@ export function Layout({ tab, onTabChange, children }: LayoutProps) {
               onClick={() => {
                 void window.electronAPI.main.openWebApp().catch(() => {});
               }}
-              className="flex items-center gap-1 rounded-md border border-zinc-800 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:bg-zinc-900 hover:text-zinc-100"
-              aria-label="Open TwinMind on the web"
+              className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-white bg-white px-2 py-1 text-xs font-semibold text-black hover:bg-zinc-200"
+              aria-label="View all memories on the web"
             >
-              View Web
+              View All Memories
               <ArrowUpRight className="h-3 w-3" />
             </button>
           </div>

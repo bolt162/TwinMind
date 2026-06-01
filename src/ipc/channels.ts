@@ -143,6 +143,7 @@ export const REQUEST = {
   SESSION_RETRY_SUMMARY: 'session.retrySummary',
   SESSION_OPEN_SUMMARY: 'session.openSummary',
   REC_DICTATION_LIMIT_DISMISS: 'recording.dictationLimitDismiss',
+  REC_MEETING_LIMIT_DISMISS: 'recording.meetingLimitDismiss',
   /**
    * Sent from the in-app meeting-detection notification window when the user
    * clicks "Start" on the "Recording detected" prompt. Main starts a meeting
@@ -316,7 +317,16 @@ export type TranscriptionUiState =
    * REC_DICTATION_LIMIT_DISMISS (the Dismiss + Dictate buttons both
    * dispatch it).
    */
-  | { readonly kind: 'dictation_limit_reached'; readonly sessionId: string };
+  | { readonly kind: 'dictation_limit_reached'; readonly sessionId: string }
+  /**
+   * meeting_limit_reached → the 15-hour meeting hard cap fired and the
+   * orchestrator stopped the session. HUD shows a banner with a single
+   * Dismiss button. Higher visual priority than `processing` so the user
+   * sees the prompt immediately (the stopped meeting's chunks continue
+   * transcribing + the summary auto-fires in the background). Cleared by
+   * REC_MEETING_LIMIT_DISMISS (the Dismiss button).
+   */
+  | { readonly kind: 'meeting_limit_reached'; readonly sessionId: string };
 
 export interface NavigateTab {
   readonly tab: 'recording' | 'dictations' | 'meetings' | 'settings';
@@ -719,6 +729,7 @@ export type HudPillVisual =
   | 'processing'
   | 'failed'
   | 'dictationLimit'
+  | 'meetingLimit'
   | 'disconnected'
   | 'micPermission'
   | 'accessibilityRequired'
@@ -929,6 +940,7 @@ export interface RequestPayloads {
   [REQUEST.SESSION_RETRY_SUMMARY]: { input: SessionRetrySummaryInput; output: Empty };
   [REQUEST.SESSION_OPEN_SUMMARY]: { input: SessionOpenSummaryInput; output: Empty };
   [REQUEST.REC_DICTATION_LIMIT_DISMISS]: { input: Empty; output: Empty };
+  [REQUEST.REC_MEETING_LIMIT_DISMISS]: { input: Empty; output: Empty };
   [REQUEST.MEETING_ACCEPT]: { input: MeetingAcceptInput; output: Empty };
   [REQUEST.MEETING_DISMISS]: { input: MeetingDismissInput; output: Empty };
   [REQUEST.CALENDAR_REMINDER_JOIN]: { input: CalendarReminderJoinInput; output: Empty };

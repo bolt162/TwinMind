@@ -986,6 +986,13 @@ function wireIpc(b: IpcBridgeMain): void {
     composedBindings?.transcriptionUx.onDictationLimitDismissed();
     return {};
   });
+  b.handle(REQUEST.REC_MEETING_LIMIT_DISMISS, () => {
+    // Fired by the Dismiss button on the HUD's 15-hour meeting-limit banner.
+    // Just clears the banner state; recompute lands on 'processing' if the
+    // stopped meeting's chunks are still uploading, else 'idle'.
+    composedBindings?.transcriptionUx.onMeetingLimitDismissed();
+    return {};
+  });
   // ── In-app meeting-detection prompt (replaces the old system notification) ──
   // The toast in the NotificationWindow calls these. Accept starts a meeting
   // and records the outcome; dismiss/timeout just records the outcome. Both
@@ -1702,6 +1709,16 @@ function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
   // renders the DictationLimitBanner.
   c.orchestrator.onDictationLimitReached(({ sessionId }) => {
     transcriptionUx.onDictationLimitReached(sessionId);
+  });
+
+  // ─── Meeting 15-hour cap → HUD banner ────────────────────────────────────
+  // Orchestrator fires this when its meeting hard-cap timer expires (it has
+  // already stopped the session). Route the sessionId into TranscriptionUx;
+  // that flip pushes TRANSCRIPTION_UI_STATE to the HUD which renders the
+  // MeetingLimitBanner. The stopped meeting's chunks transcribe + its summary
+  // auto-fires through the normal stop path, unaffected by the banner.
+  c.orchestrator.onMeetingLimitReached(({ sessionId }) => {
+    transcriptionUx.onMeetingLimitReached(sessionId);
   });
 
   // ─── Device-lost broadcast ───────────────────────────────────────────────

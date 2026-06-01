@@ -109,6 +109,15 @@ export class TranscriptionUx {
    * in the background; those continue and paste when done).
    */
   private dictationLimitSessionId: string | null = null;
+  /**
+   * Set when the meeting 15-hour hard cap fires (RecordingOrchestrator emits
+   * `meeting_limit_reached`). Holds the sessionId that was force-stopped so the
+   * HUD banner can reference it. Cleared by Dismiss (onMeetingLimitDismissed).
+   * Same highest visual priority as `dictationLimitSessionId` in `recompute()`
+   * — the prompt overrides 'processing' even though the just-stopped meeting's
+   * chunks keep uploading + its summary auto-fires in the background.
+   */
+  private meetingLimitSessionId: string | null = null;
 
   constructor(private readonly deps: TranscriptionUxDeps) {}
 
@@ -256,6 +265,27 @@ export class TranscriptionUx {
   }
 
   /**
+   * Called from main.ts when RecordingOrchestrator emits
+   * `meeting_limit_reached` (the 15-hour cap fired). Sets the HUD to the
+   * highest-priority banner state so the user sees the prompt immediately.
+   */
+  onMeetingLimitReached(sessionId: string): void {
+    this.meetingLimitSessionId = sessionId;
+    this.recompute();
+  }
+
+  /**
+   * Called by the Dismiss button (REC_MEETING_LIMIT_DISMISS). Clears the limit
+   * banner; recompute lands on whatever underlying state is still true
+   * (processing if the stopped meeting's chunks are still in flight, idle
+   * otherwise).
+   */
+  onMeetingLimitDismissed(): void {
+    this.meetingLimitSessionId = null;
+    this.recompute();
+  }
+
+  /**
    * Called from the SESSION_RETRY_FAILED IPC handler AFTER the JobStore
    * reset. `chunkIds` is the list of chunks that were just reset to
    * `captured` — we track them so the 'retrying' state ends exactly when
@@ -281,6 +311,7 @@ export class TranscriptionUx {
    * (they're still accessible via the Sessions tab).
    *
    *   dictationLimitSessionId set                          → 'dictation_limit_reached'
+   *   meetingLimitSessionId set                            → 'meeting_limit_reached'
    *   retryBatch OR processingSessions non-empty           → 'processing'
    *   currentFailedSessionId set + still has failures      → 'failed' for it
    *   otherwise                                            → 'idle'
@@ -293,6 +324,10 @@ export class TranscriptionUx {
   private recompute(): void {
     if (this.dictationLimitSessionId !== null) {
       this.setState({ kind: 'dictation_limit_reached', sessionId: this.dictationLimitSessionId });
+      return;
+    }
+    if (this.meetingLimitSessionId !== null) {
+      this.setState({ kind: 'meeting_limit_reached', sessionId: this.meetingLimitSessionId });
       return;
     }
     if (this.retryBatch.size > 0 || this.processingSessions.size > 0) {
@@ -355,6 +390,9 @@ function statesEqual(a: TranscriptionUiState, b: TranscriptionUiState): boolean 
   if (a.kind !== b.kind) return false;
   if (a.kind === 'failed' && b.kind === 'failed') return a.sessionId === b.sessionId;
   if (a.kind === 'dictation_limit_reached' && b.kind === 'dictation_limit_reached') {
+    return a.sessionId === b.sessionId;
+  }
+  if (a.kind === 'meeting_limit_reached' && b.kind === 'meeting_limit_reached') {
     return a.sessionId === b.sessionId;
   }
   return true;

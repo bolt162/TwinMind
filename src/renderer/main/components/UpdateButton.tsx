@@ -1,7 +1,7 @@
 /**
  * UpdateButton — the single "Update" affordance, shown wherever an update can
  * be surfaced: top-right of the sign-in / onboarding screens and beside
- * "View Web" in the authed header.
+ * "View All Memories" in the authed header.
  *
  * Renders nothing unless a verified update is downloaded and sitting `ready`
  * (`state.phase === 'ready'`). Every other phase — checking, downloading, and

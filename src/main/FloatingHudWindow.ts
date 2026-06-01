@@ -80,6 +80,7 @@ const VISUAL_BOUNDS: Record<HudPillVisual, { width: number; height: number }> = 
   processing: { width: 60, height: 32 },
   failed: { width: 400, height: 100 },
   dictationLimit: { width: 400, height: 100 },
+  meetingLimit: { width: 400, height: 100 },
   disconnected: { width: 400, height: 100 },
   micPermission: { width: 400, height: 100 },
   accessibilityRequired: { width: 400, height: 100 },

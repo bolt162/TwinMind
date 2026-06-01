@@ -31,7 +31,7 @@ import { EventEmitter } from 'node:events';
 import type { ChunkWriter } from './ChunkWriter';
 import type { ModeBehavior } from './modes/ModeBehavior';
 import { DictationModeBehavior, DICTATION_HARD_CAP_MS } from './modes/DictationModeBehavior';
-import { MeetingModeBehavior } from './modes/MeetingModeBehavior';
+import { MeetingModeBehavior, MEETING_HARD_CAP_MS } from './modes/MeetingModeBehavior';
 import type { AudioProcessLink } from './AudioProcessLink';
 import type { JobStore } from '@core/storage/JobStore';
 import type { Clock } from '@core/util/Clock';
@@ -109,6 +109,16 @@ export class RecordingOrchestrator {
    * fire a stale callback against the next session.
    */
   private dictationLimitTimer: NodeJS.Timeout | null = null;
+  /**
+   * Wall-clock timer that fires when a meeting session reaches the 15-hour
+   * hard cap (MEETING_HARD_CAP_MS). On fire we emit `'meeting_limit_reached'`
+   * and call `stop('meeting_limit')`. Armed at meeting start; cleared on every
+   * other end/pause/cancel path; re-armed for the REMAINING time on a
+   * sleep/device-loss resume so the cap stays anchored to the original start
+   * (unlike the dictation cap, which never re-arms — the meeting cap is a hard
+   * resource ceiling and must not be bypassable by a pause).
+   */
+  private meetingLimitTimer: NodeJS.Timeout | null = null;
   /**
    * Set by mic_rebound; consumed by the next beginChunk so the chunk row is
    * stamped with device_boundary=true. Cleared after use. Persists across
@@ -199,6 +209,7 @@ export class RecordingOrchestrator {
     // Cancel the dictation cap timer if it's pending — anything that ends
     // the session naturally (user stop, force_cap, etc.) supersedes the cap.
     this.clearDictationLimit();
+    this.clearMeetingLimit();
     const elapsed = this.clock.now() - this.active.startedAt;
     // Phantom-cancel path: the user released the hotkey so fast that there's
     // effectively no recording. Don't persist anything — delete the session
@@ -244,6 +255,7 @@ export class RecordingOrchestrator {
   private cancelPhantom(elapsedMs: number): void {
     if (!this.active) return;
     this.clearDictationLimit();
+    this.clearMeetingLimit();
     const a = this.active;
     this.setState('stopping');
     // Tear down audio-process capture; no close_chunk because we're discarding
@@ -281,6 +293,7 @@ export class RecordingOrchestrator {
   pauseForSleep(): string | null {
     if (!this.active || this.stateInternal !== 'recording') return null;
     this.clearDictationLimit();
+    this.clearMeetingLimit();
     this.setState('stopping');
     const a = this.active;
 
@@ -394,6 +407,22 @@ export class RecordingOrchestrator {
   }
 
   /**
+   * Drop any pending resume snapshot (sleep OR device-loss) referencing
+   * `sessionId`. Called when a paused session is deleted out from under the
+   * orchestrator (e.g. the user deletes it from the Notes list): without this,
+   * a later wake / device-reconnect could try to resume a session whose rows
+   * have been removed. Idempotent — no-op when nothing references the id.
+   */
+  forgetPausedSession(sessionId: string): void {
+    if (this.pendingSleepResume?.sessionId === sessionId) {
+      this.pendingSleepResume = null;
+    }
+    if (this.pendingResume?.sessionId === sessionId) {
+      this.pendingResume = null;
+    }
+  }
+
+  /**
    * Resume a session that was paused by sleep. Continuation of the SAME
    * session (id/mode/timeline preserved) — the sleep analogue of
    * `resumeFromDeviceLoss`. Re-issues start_session to audio-process and opens
@@ -469,6 +498,13 @@ export class RecordingOrchestrator {
     this.setState('recording');
     // NB: we intentionally don't re-arm the dictation hard cap here, matching
     // resumeFromDeviceLoss — a resumed session continues under user control.
+    // The MEETING cap is different: it's a hard resource ceiling, so we re-arm
+    // it for the time remaining against the original startedAt (a non-positive
+    // remainder fires on the next tick — the session already outlived the cap
+    // while asleep).
+    if (p.mode === 'meeting') {
+      this.scheduleMeetingLimit(p.sessionId, MEETING_HARD_CAP_MS - (this.clock.now() - p.startedAt));
+    }
     this.logger.info('session resumed after sleep', { sessionId: p.sessionId, resumeAtMs });
     return p.sessionId;
   }
@@ -483,6 +519,7 @@ export class RecordingOrchestrator {
   pauseForDeviceLoss(reason: string = 'device_disappeared'): string | null {
     if (!this.active || this.stateInternal !== 'recording') return null;
     this.clearDictationLimit();
+    this.clearMeetingLimit();
     this.setState('stopping');
     const a = this.active;
 
@@ -599,6 +636,12 @@ export class RecordingOrchestrator {
       currentChunkOverlapMs: 0,
     };
     this.setState('recording');
+    // Re-arm the meeting hard cap for the remaining time against the original
+    // startedAt (same reasoning as resumeFromSleep — the cap is anchored to
+    // the meeting's start, not reset by the pause).
+    if (p.mode === 'meeting') {
+      this.scheduleMeetingLimit(p.sessionId, MEETING_HARD_CAP_MS - (this.clock.now() - p.startedAt));
+    }
     this.logger.info('session resumed after device loss', {
       sessionId: p.sessionId,
       resumeAtMs,
@@ -777,6 +820,9 @@ export class RecordingOrchestrator {
     // distinct reason. Meeting mode doesn't get a cap — meetings are
     // expected to run for arbitrarily long durations.
     if (mode === 'dictation') this.scheduleDictationLimit(sessionId);
+    // Meeting 15-hour hard cap. Armed for the full cap from start; re-armed
+    // for the remaining time on a sleep/device-loss resume (see those paths).
+    if (mode === 'meeting') this.scheduleMeetingLimit(sessionId, MEETING_HARD_CAP_MS);
     return sessionId;
   }
 
@@ -810,6 +856,39 @@ export class RecordingOrchestrator {
   /** Subscribe to the dictation 5-min cap firing. main.ts wires this to TranscriptionUx. */
   onDictationLimitReached(cb: (e: { sessionId: string }) => void): void {
     this.emitter.on('dictation_limit_reached', cb);
+  }
+
+  /**
+   * Schedule the meeting 15-hour cap. `delayMs` lets a sleep/device-loss
+   * resume re-arm for the REMAINING time rather than a fresh 15 h — that's
+   * what keeps the cap anchored to the original `startedAt`. A non-positive
+   * delay (the session already outlived the cap while paused) fires on the
+   * next tick. On fire we recheck `this.active` matches `sessionId` (a pause
+   * or user stop between schedule and fire is a tolerated race) before
+   * emitting + stopping.
+   */
+  private scheduleMeetingLimit(sessionId: string, delayMs: number): void {
+    this.clearMeetingLimit();
+    this.meetingLimitTimer = setTimeout(() => {
+      this.meetingLimitTimer = null;
+      if (!this.active || this.active.sessionId !== sessionId) return;
+      this.logger.info('meeting limit reached', { sessionId });
+      this.emitter.emit('meeting_limit_reached', { sessionId });
+      this.stop('meeting_limit');
+    }, Math.max(0, delayMs));
+  }
+
+  /** Cancel the meeting cap timer (idempotent). Called from every pause/stop path. */
+  private clearMeetingLimit(): void {
+    if (this.meetingLimitTimer !== null) {
+      clearTimeout(this.meetingLimitTimer);
+      this.meetingLimitTimer = null;
+    }
+  }
+
+  /** Subscribe to the meeting 15-hour cap firing. main.ts wires this to TranscriptionUx. */
+  onMeetingLimitReached(cb: (e: { sessionId: string }) => void): void {
+    this.emitter.on('meeting_limit_reached', cb);
   }
 
   /**

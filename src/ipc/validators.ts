@@ -101,6 +101,10 @@ const transcriptionUiState = z.discriminatedUnion('kind', [
     kind: z.literal('dictation_limit_reached'),
     sessionId: z.string().min(1).max(64),
   }),
+  z.object({
+    kind: z.literal('meeting_limit_reached'),
+    sessionId: z.string().min(1).max(64),
+  }),
 ]);
 
 const navigateTab = z.object({
@@ -447,6 +451,7 @@ const hudSetVisualStateInput = z.object({
     'processing',
     'failed',
     'dictationLimit',
+    'meetingLimit',
     'disconnected',
     'micPermission',
     'accessibilityRequired',
@@ -509,6 +514,7 @@ export const RequestSchemas = {
   [REQUEST.SESSION_RETRY_SUMMARY]: { input: sessionRetrySummaryInput, output: empty },
   [REQUEST.SESSION_OPEN_SUMMARY]: { input: sessionOpenSummaryInput, output: empty },
   [REQUEST.REC_DICTATION_LIMIT_DISMISS]: { input: empty, output: empty },
+  [REQUEST.REC_MEETING_LIMIT_DISMISS]: { input: empty, output: empty },
   [REQUEST.MEETING_ACCEPT]: { input: meetingAcceptInput, output: empty },
   [REQUEST.MEETING_DISMISS]: { input: meetingDismissInput, output: empty },
   [REQUEST.CALENDAR_REMINDER_JOIN]: { input: calendarReminderJoinInput, output: empty },

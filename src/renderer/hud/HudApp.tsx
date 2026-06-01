@@ -25,7 +25,8 @@ type TranscriptionUiState =
   | { kind: 'idle' }
   | { kind: 'processing' }
   | { kind: 'failed'; sessionId: string }
-  | { kind: 'dictation_limit_reached'; sessionId: string };
+  | { kind: 'dictation_limit_reached'; sessionId: string }
+  | { kind: 'meeting_limit_reached'; sessionId: string };
 
 const BAR_COUNT = 10;
 const DECAY = 0.86;
@@ -390,6 +391,7 @@ export function HudApp() {
     | 'micPermission'
     | 'accessibilityRequired'
     | 'dictationLimit'
+    | 'meetingLimit'
     | 'disconnected'
     | 'resumeRecording'
     | 'copiedToast'
@@ -414,7 +416,9 @@ export function HudApp() {
       ? 'micPermission'
       : txState.kind === 'dictation_limit_reached'
         ? 'dictationLimit'
-        : deviceLost && !isRecording
+        : txState.kind === 'meeting_limit_reached'
+          ? 'meetingLimit'
+          : deviceLost && !isRecording
           ? 'disconnected'
           : resumePrompt && !isRecording
             ? 'resumeRecording'
@@ -439,6 +443,7 @@ export function HudApp() {
   const bannerVisible =
     visual === 'failed' ||
     visual === 'dictationLimit' ||
+    visual === 'meetingLimit' ||
     visual === 'disconnected' ||
     visual === 'micPermission' ||
     visual === 'accessibilityRequired' ||
@@ -604,7 +609,9 @@ export function HudApp() {
                   ? 'Microphone disconnected; pick a device to resume'
                   : visual === 'dictationLimit'
                     ? 'Dictation limit reached; dismiss or start a new dictation'
-                    : visual === 'micPermission'
+                    : visual === 'meetingLimit'
+                      ? 'Meeting limit reached; dismiss'
+                      : visual === 'micPermission'
                       ? 'Microphone permission required; open settings or dismiss'
                       : visual === 'accessibilityRequired'
                         ? 'Accessibility permission required; open settings to restore Fn dictation'
@@ -626,6 +633,7 @@ export function HudApp() {
           visual === 'failed' ||
           visual === 'disconnected' ||
           visual === 'dictationLimit' ||
+          visual === 'meetingLimit' ||
           visual === 'micPermission' ||
           visual === 'accessibilityRequired' ||
           visual === 'resumeRecording'
@@ -717,6 +725,9 @@ export function HudApp() {
         )}
         {visual === 'dictationLimit' && (
           <DictationLimitBanner />
+        )}
+        {visual === 'meetingLimit' && (
+          <MeetingLimitBanner />
         )}
         {visual === 'disconnected' && deviceLost && (
           <DisconnectedBanner
@@ -944,6 +955,7 @@ type PillVisual =
   | 'micPermission'
   | 'accessibilityRequired'
   | 'dictationLimit'
+  | 'meetingLimit'
   | 'disconnected'
   | 'resumeRecording'
   | 'copiedToast'
@@ -976,6 +988,8 @@ function pillWidth(v: PillVisual): number {
     case 'disconnected':
       return 400;
     case 'dictationLimit':
+      return 400;
+    case 'meetingLimit':
       return 400;
     case 'micPermission':
       return 400;
@@ -1016,6 +1030,7 @@ function pillHeight(v: PillVisual): number {
     v === 'failed' ||
     v === 'disconnected' ||
     v === 'dictationLimit' ||
+    v === 'meetingLimit' ||
     v === 'micPermission' ||
     v === 'accessibilityRequired' ||
     v === 'resumeRecording'
@@ -1251,6 +1266,53 @@ function DictationLimitBanner() {
         >
           <Mic className="h-3.5 w-3.5" />
           Dictate
+        </button>
+      </span>
+    </span>
+  );
+}
+
+/**
+ * Meeting-limit banner: shown when the 15-hour meeting hard cap fires. Same
+ * dimensions as FailedBanner / DictationLimitBanner. Single Dismiss button in
+ * the right column:
+ *
+ *   Dismiss — clears the limit state (REC_MEETING_LIMIT_DISMISS). HUD returns
+ *             to whatever underlying state is live: 'processing' while the
+ *             just-stopped meeting's chunks are still uploading (and its
+ *             summary generates), else 'idle'. The transcripts + summary land
+ *             in the background regardless of the banner being up.
+ *
+ * Title only (no subtitle), mirroring FailedBanner's visual weight so the user
+ * reads "this is a prompt" the same way they do for the other banner states.
+ */
+function MeetingLimitBanner() {
+  const [busy, setBusy] = useState(false);
+  const onDismiss: React.MouseEventHandler<HTMLButtonElement> = (e) => {
+    e.stopPropagation();
+    if (busy) return;
+    setBusy(true);
+    void window.electronAPI.recording
+      .meetingLimitDismiss()
+      .catch(() => {})
+      .finally(() => setBusy(false));
+  };
+  return (
+    <span className="flex h-full w-full items-center justify-center gap-2">
+      <span className="flex min-w-0 flex-1 items-center gap-2">
+        <Clock className="h-4 w-4 shrink-0 text-white/80" strokeWidth={2.25} />
+        <span className="font-serif text-[16px] font-semibold leading-tight text-white">
+          Meeting limit reached
+        </span>
+      </span>
+      <span className="flex shrink-0 items-center">
+        <button
+          type="button"
+          onClick={onDismiss}
+          disabled={busy}
+          className="flex w-20 items-center justify-center gap-1 rounded-md border border-white/15 bg-white/5 px-2 py-1 text-[12px] font-medium text-white/85 hover:bg-white/10 disabled:opacity-60"
+        >
+          Dismiss
         </button>
       </span>
     </span>

@@ -17,6 +17,7 @@ declare global {
         startMeeting(input?: { title?: string }): Promise<{ sessionId: string }>;
         stopMeeting(input: { sessionId: string }): Promise<Record<string, never>>;
         dictationLimitDismiss(): Promise<Record<string, never>>;
+        meetingLimitDismiss(): Promise<Record<string, never>>;
         resumeAccept(
           input: RequestPayloads['recording.resumeAccept']['input'],
         ): Promise<Record<string, never>>;

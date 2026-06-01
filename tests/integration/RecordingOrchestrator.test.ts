@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,6 +12,7 @@ import { ChunkWriter } from '@core/audio/ChunkWriter';
 import { WebmEncoder } from '@core/audio/WebmEncoder';
 import { InMemoryAudioLink } from '@core/audio/AudioProcessLink';
 import { RecordingOrchestrator } from '@core/audio/RecordingOrchestrator';
+import { MEETING_HARD_CAP_MS } from '@core/audio/modes/MeetingModeBehavior';
 import type { AudioToMain, MainToAudio } from '@audio-process/protocol';
 
 interface Harness {
@@ -421,5 +422,79 @@ describe('RecordingOrchestrator — sleep pause/resume', () => {
     expect(h.orchestrator.pauseForSleep()).toBe(sessionId);
     expect(h.orchestrator.pauseForSleep()).toBeNull(); // nothing active now
     expect(h.orchestrator.peekSleepResume()).toEqual({ sessionId, mode: 'meeting' });
+  });
+});
+
+describe('RecordingOrchestrator — meeting 15-hour hard cap', () => {
+  let h: Harness;
+  // The cap uses a real `setTimeout(15h)`; fake timers let us advance to it
+  // deterministically. The FakeClock (clock.now()) is independent of vi's
+  // timers — we advance it explicitly when a test needs wall-time to pass.
+  beforeEach(() => {
+    vi.useFakeTimers();
+    h = setup();
+  });
+  afterEach(() => {
+    teardown(h);
+    vi.useRealTimers();
+  });
+
+  it('stops the meeting and emits meeting_limit_reached at the 15-hour cap', () => {
+    const fired: string[] = [];
+    h.orchestrator.onMeetingLimitReached((e) => fired.push(e.sessionId));
+    const sessionId = h.orchestrator.startMeeting();
+    expect(h.orchestrator.state).toBe('recording');
+
+    // Just before the cap: nothing has fired yet.
+    vi.advanceTimersByTime(MEETING_HARD_CAP_MS - 1);
+    expect(fired).toEqual([]);
+    expect(h.orchestrator.state).toBe('recording');
+
+    // Crossing the cap: event fires and the session is stopped + ended.
+    vi.advanceTimersByTime(1);
+    expect(fired).toEqual([sessionId]);
+    expect(h.orchestrator.state).toBe('idle');
+    const row = h.store.getSession(sessionId)!;
+    expect(row.status).toBe('ended');
+    expect(row.end_reason).toBe('meeting_limit');
+  });
+
+  it('does not arm the meeting cap for dictation sessions', () => {
+    const fired: string[] = [];
+    h.orchestrator.onMeetingLimitReached((e) => fired.push(e.sessionId));
+    h.orchestrator.startDictation();
+    // Advancing well past the meeting cap never fires it for a dictation (the
+    // dictation has its own shorter cap, which is a separate event).
+    vi.advanceTimersByTime(MEETING_HARD_CAP_MS + 60_000);
+    expect(fired).toEqual([]);
+  });
+
+  it('re-arms across a sleep pause/resume, anchored to the original start', () => {
+    const fired: string[] = [];
+    h.orchestrator.onMeetingLimitReached((e) => fired.push(e.sessionId));
+    const sessionId = h.orchestrator.startMeeting();
+
+    // 10 hours of wall-time elapse, then the session is paused by sleep — the
+    // pending cap timer is cancelled while paused.
+    const TEN_HOURS = 10 * 60 * 60 * 1000;
+    h.clock.advance(TEN_HOURS);
+    vi.advanceTimersByTime(TEN_HOURS);
+    expect(h.orchestrator.pauseForSleep()).toBe(sessionId);
+
+    // Resume continues the same session; the cap re-arms for the REMAINING
+    // 5 hours (15h − 10h elapsed), still anchored to the original start.
+    expect(h.orchestrator.resumeFromSleep()).toBe(sessionId);
+    const remaining = MEETING_HARD_CAP_MS - TEN_HOURS;
+
+    // Just shy of the original 15h mark: still recording.
+    vi.advanceTimersByTime(remaining - 1);
+    expect(fired).toEqual([]);
+    expect(h.orchestrator.state).toBe('recording');
+
+    // At the original 15h mark: the cap fires and stops the session.
+    vi.advanceTimersByTime(1);
+    expect(fired).toEqual([sessionId]);
+    expect(h.orchestrator.state).toBe('idle');
+    expect(h.store.getSession(sessionId)!.end_reason).toBe('meeting_limit');
   });
 });
