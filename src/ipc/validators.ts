@@ -107,15 +107,18 @@ const navigateTab = z.object({
   tab: z.enum(['recording', 'dictations', 'meetings', 'settings']),
 });
 
-// HotkeyChanged: `primary` is the structured Hotkey or null. The strict
-// shape is owned by HotkeyTypes; we just validate it's an object/null here.
+// HotkeyChanged: `primary` (dictation) and `meeting` (Capture notes) are each
+// a structured Hotkey or null. The strict shape is owned by HotkeyTypes; we
+// just validate it's an object/null here.
+const hotkeyShape = z
+  .object({
+    modifiers: z.array(z.string()).max(8),
+    key: z.object({ code: z.string().max(64), display: z.string().max(64) }).nullable(),
+  })
+  .nullable();
 const hotkeyChanged = z.object({
-  primary: z
-    .object({
-      modifiers: z.array(z.string()).max(8),
-      key: z.object({ code: z.string().max(64), display: z.string().max(64) }).nullable(),
-    })
-    .nullable(),
+  primary: hotkeyShape,
+  meeting: hotkeyShape,
 });
 
 const hotkeyCaptureKey = z.object({

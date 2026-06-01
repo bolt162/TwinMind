@@ -19,6 +19,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   formatHotkey,
+  hotkeysEqual,
   isModifierCode,
   sortModifiers,
   type Hotkey,
@@ -28,9 +29,29 @@ import {
 interface Props {
   readonly value: Hotkey | null;
   readonly onChange: (next: Hotkey | null) => void;
+  /** Label shown when `value` is null. Defaults to 'Fn' (the dictation
+   *  field's null = Globe/Fn). The meeting field never passes null today. */
+  readonly emptyLabel?: string;
+  /**
+   * The OTHER mode's hotkey. A capture equal to this is rejected (the same
+   * combo can't drive both modes). For the meeting field this should be the
+   * dictation hotkey normalized so null → Fn (pass `primary ?? FN_ONLY`).
+   */
+  readonly conflictWith?: Hotkey | null;
+  /** Human role of `conflictWith`, used in the rejection message. */
+  readonly conflictRole?: 'dictation' | 'capture notes';
+  /** Optional testid for the trigger button. */
+  readonly testId?: string;
 }
 
-export function HotkeyCaptureField({ value, onChange }: Props) {
+export function HotkeyCaptureField({
+  value,
+  onChange,
+  emptyLabel = 'Fn',
+  conflictWith = null,
+  conflictRole,
+  testId,
+}: Props) {
   const [listening, setListening] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // peakHeld grows on every keydown and is read at commit time. held shrinks
@@ -72,6 +93,17 @@ export function HotkeyCaptureField({ value, onChange }: Props) {
         setError('Fn (Globe) can only be used alone. Press Fn by itself, or pick a different modifier.');
         return;
       }
+      // The same combo can't drive both dictation AND capture notes. Reject a
+      // capture that matches the other mode's hotkey, keeping the field's
+      // current (last-used) value untouched.
+      if (conflictWith && conflictRole && hotkeysEqual(h, conflictWith)) {
+        heldRef.current.clear();
+        peakHeldRef.current.clear();
+        setError(
+          `${formatHotkey(h)} is used for ${conflictRole}. Please choose a different hotkey.`,
+        );
+        return;
+      }
       heldRef.current.clear();
       peakHeldRef.current.clear();
       setListening(false);
@@ -79,7 +111,7 @@ export function HotkeyCaptureField({ value, onChange }: Props) {
       void window.electronAPI.hotkey.captureEnd().catch(() => {});
       onChange(h);
     },
-    [onChange],
+    [onChange, conflictWith, conflictRole],
   );
 
   useEffect(() => {
@@ -174,11 +206,12 @@ export function HotkeyCaptureField({ value, onChange }: Props) {
     };
   }, []);
 
-  // null and Fn-only both surface as "Fn" — they're functionally identical
-  // (Globe handles both). The picker uses Fn-only to express user intent.
+  // null and Fn-only both surface as the empty label (default "Fn") — for the
+  // dictation field they're functionally identical (Globe handles both). The
+  // picker uses Fn-only to express user intent.
   const displayValue = useMemo(
-    () => (value ? formatHotkey(value) : 'Fn'),
-    [value],
+    () => (value ? formatHotkey(value) : emptyLabel),
+    [value, emptyLabel],
   );
 
   return (
@@ -189,6 +222,7 @@ export function HotkeyCaptureField({ value, onChange }: Props) {
             <button
               type="button"
               onClick={beginListening}
+              data-testid={testId}
               className="flex h-12 min-w-64 items-center justify-center gap-2 rounded-md border border-zinc-700 bg-zinc-900 px-5 text-base hover:border-zinc-500 hover:bg-zinc-800/80"
             >
               <span className="font-mono text-base tracking-wide text-zinc-100">

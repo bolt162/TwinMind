@@ -22,6 +22,16 @@ import type { Hotkey } from '@core/hotkey/HotkeyTypes';
 /** Bump this when the on-disk shape changes incompatibly. */
 export const SETTINGS_SCHEMA_VERSION = 1;
 
+/**
+ * Built-in default for the meeting ("Capture notes") hotkey: Right Option.
+ * Right Option is the conventional "free" modifier (Wispr uses it) and is
+ * rarely used for editing shortcuts, so it triggers far fewer accidental
+ * taps than Left Option. Modifier-only, so a double-tap starts a meeting and
+ * a single-tap stops it. Used on first run and whenever the stored value is
+ * missing/malformed.
+ */
+export const DEFAULT_MEETING_HOTKEY: Hotkey = { modifiers: ['AltRight'], key: null };
+
 /** Full settings shape; mirrors §16.2 (Settings page). */
 export interface AppSettings {
   _version: number;
@@ -40,18 +50,36 @@ export interface AppSettings {
   };
   hotkeys: {
     /**
-     * One configurable hotkey drives all three gestures:
-     *  - press-and-hold = dictation (while held)
-     *  - double-tap     = start meeting
-     *  - single-tap     = stop meeting (no-op if no meeting is active)
+     * Dictation hotkey. Drives the dictation gestures:
+     *  - press-and-hold = press-to-talk dictation (while held)
+     *  - double-tap     = hands-free dictation (runs until single-tap)
+     *  - single-tap     = stop hands-free dictation
+     *
+     * `null` is the built-in default and means "use the Globe (Fn) key" —
+     * Fn is otherwise invisible to uiohook, so it's routed through
+     * DarwinGlobeKeyManager. A `Fn`-only Hotkey object is treated
+     * identically to `null` everywhere. Any other value pins dictation to a
+     * concrete uiohook combo and suppresses the Globe-as-dictation default.
      *
      * Structured (Wispr-style): supports L/R-specific modifiers (ShiftLeft
      * vs ShiftRight), modifier-only bindings, and modifier+key combos.
-     * See HotkeyTypes.ts. The Globe (Fn) key is a separate, no-setup
-     * hold-to-dictate source and doesn't appear here unless the user
-     * captures it as the primary too.
+     * See HotkeyTypes.ts.
      */
     primary: Hotkey | null;
+    /**
+     * Meeting ("Capture notes") hotkey. Independent of `primary`; drives the
+     * meeting gestures:
+     *  - double-tap = start a meeting recording
+     *  - single-tap = stop the meeting (no-op unless a meeting is recording)
+     *  - press-and-hold = no-op (meetings are long-form; no push-to-talk)
+     *
+     * Always active with a concrete combo — there is no blank/disabled state
+     * (an abandoned or conflicting capture keeps the last-used value). The
+     * built-in default is Right Option (`AltRight`). May be Fn, but never the
+     * SAME combo as `primary` — the capture UI rejects duplicates and main
+     * skips a colliding registration as a backstop.
+     */
+    meeting: Hotkey | null;
   };
   dictation: {
     /**
@@ -125,7 +153,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     micMixGain: 1.2,
     systemMixGain: 0.4,
   },
-  hotkeys: { primary: null },
+  hotkeys: { primary: null, meeting: DEFAULT_MEETING_HOTKEY },
   dictation: { customPrompt: null },
   privacy: { sendAudioToProvider: true, autoDeleteOlderThanDays: 30 },
   meetingDetection: { enabled: true, autoStart: false },
@@ -283,21 +311,43 @@ function mergeAdvanced(
 /**
  * Migrate hotkeys to the structured Hotkey format.
  *
- *   - { primary: Hotkey | null }  → kept as-is.
+ * `primary` (dictation):
+ *   - { primary: Hotkey | null }  → kept as-is (null = Globe/Fn default).
  *   - { primary: "Cmd+Shift+D" }  → dropped to null. The old string lacks
  *     L/R info and the user must re-capture in the new picker.
  *   - { dictation, meetingStartStop } (oldest legacy) → also dropped.
+ *
+ * `meeting` (Capture notes) — added later, so existing files won't have it:
+ *   - property ABSENT (pre-feature install)   → default Right Option, so the
+ *     feature lights up on upgrade.
+ *   - valid Hotkey object                     → kept.
+ *   - anything else (null / malformed)        → default Right Option. There
+ *     is no blank/disabled meeting hotkey; the default is the fallback only
+ *     at load time (a runtime cancel/conflict keeps the last-used value and
+ *     never reaches here).
  */
 function mergeHotkeys(user: Partial<AppSettings>['hotkeys']): AppSettings['hotkeys'] {
   if (!user) return { ...DEFAULT_SETTINGS.hotkeys };
   const u = user as Partial<{
     primary: Hotkey | string | null;
+    meeting: Hotkey | null;
     dictation: string | null;
     meetingStartStop: string | null;
   }>;
-  if (u.primary && typeof u.primary === 'object' && Array.isArray((u.primary as Hotkey).modifiers)) {
-    return { primary: u.primary as Hotkey };
-  }
-  // Anything else (legacy string, old two-key shape, malformed) → reset.
-  return { primary: null };
+  const primary =
+    u.primary && typeof u.primary === 'object' && Array.isArray((u.primary as Hotkey).modifiers)
+      ? (u.primary as Hotkey)
+      : // Anything else (legacy string, old two-key shape, malformed) → reset.
+        null;
+  const meeting = isHotkeyShape(u.meeting) ? (u.meeting as Hotkey) : DEFAULT_MEETING_HOTKEY;
+  return { primary, meeting };
+}
+
+/** True iff `v` is a structured Hotkey object (has a `modifiers` array). */
+function isHotkeyShape(v: unknown): boolean {
+  return (
+    typeof v === 'object' &&
+    v !== null &&
+    Array.isArray((v as Hotkey).modifiers)
+  );
 }

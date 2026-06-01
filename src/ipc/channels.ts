@@ -311,13 +311,17 @@ export interface NavigateTab {
 }
 
 /**
- * Broadcast whenever the user-configured primary hotkey changes. Listeners
- * (HUD chip, future onboarding hints) re-render with the new label without
- * having to poll settings. `primary` is the structured Hotkey serialized as
- * an opaque object — consumers import the type from `@core/hotkey/HotkeyTypes`.
+ * Broadcast whenever either user-configured hotkey changes. Listeners (HUD
+ * chips, onboarding hints) re-render with the new labels without polling
+ * settings. Both fields are emitted together on every change so consumers
+ * never track partial state. `primary` (dictation) and `meeting` (Capture
+ * notes) are structured Hotkeys serialized as opaque objects — consumers
+ * import the type from `@core/hotkey/HotkeyTypes`. `primary === null` means
+ * the Globe/Fn default; `meeting` is always a concrete combo.
  */
 export interface HotkeyChanged {
   readonly primary: unknown;
+  readonly meeting: unknown;
 }
 
 /**

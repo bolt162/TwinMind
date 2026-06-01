@@ -1,7 +1,7 @@
 /**
  * OnboardingFlow — multi-step PERMISSIONS wizard.
  *
- * Steps: welcome → mic → audio capture → accessibility → notifications → done.
+ * Steps: welcome → mic → audio capture → accessibility → hotkey → done.
  * Sign-in is NOT part of onboarding — it gates the entire app at SignInScreen.
  * Signing out returns the user to SignInScreen but does NOT rewind the wizard
  * (permissions are macOS-scoped, so the wizard's gate is too).
@@ -11,16 +11,18 @@
  */
 
 import { useEffect, useState } from 'react';
-import { Check, ChevronRight, Mic, Radio, Accessibility } from 'lucide-react';
+import { Check, ChevronRight, Mic, Radio, Accessibility, Keyboard } from 'lucide-react';
 import type { Settings } from '../hooks/useSettings';
 import { cn } from '../components/cn';
-import { formatHotkey, type Hotkey } from '@core/hotkey/HotkeyTypes';
+import { HotkeyCaptureField } from '../components/HotkeyCaptureField';
+import { formatHotkey, FN_ONLY_HOTKEY, type Hotkey } from '@core/hotkey/HotkeyTypes';
 
 type Step =
   | 'welcome'
   | 'mic'
   | 'audioCapture'
   | 'accessibility'
+  | 'hotkey'
   | 'done';
 
 interface OnboardingFlowProps {
@@ -42,7 +44,8 @@ export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
         {step === 'welcome' && <WelcomeStep onNext={() => advance('mic')} />}
         {step === 'mic' && <MicStep onNext={() => advance('audioCapture')} />}
         {step === 'audioCapture' && <AudioCaptureStep onNext={() => advance('accessibility')} />}
-        {step === 'accessibility' && <AccessibilityStep onNext={() => advance('done')} />}
+        {step === 'accessibility' && <AccessibilityStep onNext={() => advance('hotkey')} />}
+        {step === 'hotkey' && <HotkeyStep onNext={() => advance('done')} />}
         {step === 'done' && <DoneStep onComplete={onComplete} />}
       </div>
     </div>
@@ -370,6 +373,95 @@ function AccessibilityStep({ onNext }: { onNext: () => void }) {
           </PrimaryButton>
         )}
         <SecondaryButton testId="onboarding-accessibility-next" onClick={onNext}>{granted === true ? 'Continue' : 'Skip for now'}</SecondaryButton>
+      </div>
+    </>
+  );
+}
+
+function HotkeyStep({ onNext }: { onNext: () => void }) {
+  // Seed both hotkeys from the persisted values. Dictation defaults to Fn
+  // (null renders as "Fn"); meeting defaults to right ⌥ (a concrete value that
+  // SettingsStore injects, so the read returns it).
+  const [primary, setPrimary] = useState<Hotkey | null>(null);
+  const [meeting, setMeeting] = useState<Hotkey | null>(null);
+
+  useEffect(() => {
+    void window.electronAPI.settings
+      .get()
+      .then((s) => {
+        const hk = (s as { hotkeys?: { primary?: Hotkey | null; meeting?: Hotkey | null } })
+          .hotkeys;
+        setPrimary(hk?.primary ?? null);
+        setMeeting(hk?.meeting ?? null);
+      })
+      .catch(() => {
+        /* not signed in or transient; the defaults are fine */
+      });
+  }, []);
+
+  // Persist immediately on capture — exactly like SettingsPage. We read the
+  // full settings object back so we merge against the source of truth rather
+  // than a stale snapshot, then write the changed field. main re-binds live
+  // off the resulting HOTKEY_CHANGED.
+  const saveField = async (field: 'primary' | 'meeting', next: Hotkey | null) => {
+    if (field === 'primary') setPrimary(next);
+    else setMeeting(next);
+    try {
+      const current = (await window.electronAPI.settings.get()) as Settings;
+      const merged = {
+        ...current,
+        hotkeys: { ...(current.hotkeys as Record<string, unknown> | undefined), [field]: next },
+      } as Settings;
+      await window.electronAPI.settings.set(merged);
+    } catch {
+      /* transient IPC error; the field keeps the local value and the user can retry */
+    }
+  };
+
+  return (
+    <>
+      <StepHeader
+        title="Choose your hotkeys"
+        subtitle="Dictate and capture meeting notes from anywhere. You can change these later in Settings."
+      />
+      <div className="mb-6 flex items-start gap-3 rounded-lg border border-zinc-800 bg-zinc-950 p-4">
+        <Keyboard className="mt-0.5 h-6 w-6 shrink-0 text-zinc-300" />
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <p className="text-sm text-zinc-200">Dictation</p>
+            <HotkeyCaptureField
+              value={primary}
+              onChange={(v) => saveField('primary', v)}
+              testId="onboarding-hotkey-dictation"
+              conflictWith={meeting}
+              conflictRole="capture notes"
+            />
+            <p className="text-xs text-zinc-500">
+              Hold = press-to-talk; double-tap = hands-free (single-tap to stop).
+              A non-Fn hotkey disables the Fn (Globe) key as a built-in shortcut.
+            </p>
+          </div>
+          <div className="space-y-2">
+            <p className="text-sm text-zinc-200">Capture notes (meeting)</p>
+            <HotkeyCaptureField
+              value={meeting}
+              onChange={(v) => saveField('meeting', v)}
+              emptyLabel="None"
+              testId="onboarding-hotkey-meeting"
+              conflictWith={primary ?? FN_ONLY_HOTKEY}
+              conflictRole="dictation"
+            />
+            <p className="text-xs text-zinc-500">
+              Double-tap to start a meeting, single-tap to stop. Default: right ⌥.
+              Must differ from your dictation hotkey.
+            </p>
+          </div>
+        </div>
+      </div>
+      <div className="flex items-center gap-3">
+        <PrimaryButton testId="onboarding-hotkey-next" onClick={onNext}>
+          Continue <ChevronRight className="h-4 w-4" />
+        </PrimaryButton>
       </div>
     </>
   );

@@ -128,6 +128,9 @@ export function HudApp() {
   // (Fn) is the always-on default; settings.hotkeys.primary is the optional
   // extra. We display the primary if set, otherwise "Fn".
   const [hotkeyLabel, setHotkeyLabel] = useState<string>('Fn');
+  // Meeting ("Capture notes") hotkey label, shown on the Capture notes button.
+  // null = not loaded yet / signed out (button shows no hint).
+  const [meetingHotkeyLabel, setMeetingHotkeyLabel] = useState<string | null>(null);
   // Live session id, captured from startMeeting + recording_state_changed
   // pushes so the HUD can stop sessions started via hotkey/auto-detect too.
   const sessionIdRef = useRef<string | null>(null);
@@ -225,18 +228,20 @@ export function HudApp() {
     // SETTINGS_GET against a null composed app and main throws not_signed_in.
     // We gate on AUTH_STATE_CHANGED (with an initial getState()) so the
     // fetch happens after sign-in lands, and re-fires on user switch.
-    const applyHotkey = (primary: Hotkey | null) => {
+    const applyHotkeys = (primary: Hotkey | null, meeting: Hotkey | null) => {
       setHotkeyLabel(primary ? formatHotkey(primary) : 'Fn');
+      setMeetingHotkeyLabel(meeting ? formatHotkey(meeting) : null);
     };
     const refetchHotkey = () => {
       void window.electronAPI.settings
         .get()
         .then((s) => {
-          const primary = (s as { hotkeys?: { primary?: Hotkey | null } }).hotkeys?.primary;
-          applyHotkey(primary ?? null);
+          const hk = (s as { hotkeys?: { primary?: Hotkey | null; meeting?: Hotkey | null } })
+            .hotkeys;
+          applyHotkeys(hk?.primary ?? null, hk?.meeting ?? null);
         })
         .catch(() => {
-          /* signed out / transient — fall back to the default 'Fn' label */
+          /* signed out / transient — fall back to the default labels */
         });
     };
     void window.electronAPI.auth.getState().then((s) => {
@@ -246,11 +251,11 @@ export function HudApp() {
       if (s.isAuthenticated) {
         refetchHotkey();
       } else {
-        applyHotkey(null);
+        applyHotkeys(null, null);
       }
     });
     const unsubHotkey = window.electronAPI.on.hotkeyChanged((e) => {
-      applyHotkey((e.primary as Hotkey | null) ?? null);
+      applyHotkeys((e.primary as Hotkey | null) ?? null, (e.meeting as Hotkey | null) ?? null);
     });
     const unsubTx = window.electronAPI.on.transcriptionUiState((e) => {
       setTxState(e);
@@ -742,6 +747,7 @@ export function HudApp() {
       {recording === 'idle' && (
       <MeetingButton
         visible={hoverButtonsVisible}
+        hotkeyLabel={meetingHotkeyLabel}
         // Drag plumbing — share the parent's drag refs so Capture notes is a
         // valid grab-handle for moving the HUD, same as the Dictate pill.
         // getDragMoved/clearDragMoved let handleClick suppress its own
@@ -775,6 +781,7 @@ export function HudApp() {
  */
 function MeetingButton({
   visible,
+  hotkeyLabel,
   canStart,
   onEnter,
   onLeave,
@@ -784,6 +791,8 @@ function MeetingButton({
   clearDragMoved,
 }: {
   visible: boolean;
+  /** Meeting hotkey label shown as a hint chip; null hides the chip. */
+  hotkeyLabel: string | null;
   canStart: boolean;
   onEnter: () => void;
   onLeave: () => void;
@@ -832,6 +841,11 @@ function MeetingButton({
       <span className="text-[11px] font-medium tracking-wide">
         Capture Notes
       </span>
+      {hotkeyLabel && (
+        <span className="ml-0.5 rounded bg-white/15 px-1 py-px font-mono text-[9px] leading-none tracking-wide text-white/70">
+          {hotkeyLabel}
+        </span>
+      )}
     </button>
   );
 }

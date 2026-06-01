@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  DEFAULT_MEETING_HOTKEY,
   DEFAULT_SETTINGS,
   SETTINGS_SCHEMA_VERSION,
   SettingsStore,
@@ -113,6 +114,52 @@ describe('SettingsStore', () => {
       s.dictation.customPrompt = null;
     });
     expect(store.load().settings.dictation.customPrompt).toBeNull();
+  });
+
+  it('hotkeys default: dictation null (= Fn), meeting = Right Option', () => {
+    const { hotkeys } = store.load().settings;
+    expect(hotkeys.primary).toBeNull();
+    expect(hotkeys.meeting).toEqual(DEFAULT_MEETING_HOTKEY);
+    expect(hotkeys.meeting).toEqual({ modifiers: ['AltRight'], key: null });
+  });
+
+  it('forward-compat: a file with no hotkeys.meeting gets the Right Option default', () => {
+    // Pre-feature install: hotkeys exists with primary but no meeting key.
+    fs.writeFileSync(
+      path.join(dir, 'settings.json'),
+      JSON.stringify({
+        _version: SETTINGS_SCHEMA_VERSION,
+        hotkeys: { primary: { modifiers: ['MetaLeft'], key: { code: 'KeyD', display: 'D' } } },
+      }),
+      'utf8',
+    );
+    const { hotkeys } = store.load().settings;
+    expect(hotkeys.primary).toEqual({ modifiers: ['MetaLeft'], key: { code: 'KeyD', display: 'D' } });
+    expect(hotkeys.meeting).toEqual(DEFAULT_MEETING_HOTKEY);
+  });
+
+  it('a valid stored meeting hotkey round-trips and is kept', () => {
+    const meeting = { modifiers: ['AltLeft'], key: null };
+    fs.writeFileSync(
+      path.join(dir, 'settings.json'),
+      JSON.stringify({ _version: SETTINGS_SCHEMA_VERSION, hotkeys: { primary: null, meeting } }),
+      'utf8',
+    );
+    expect(store.load().settings.hotkeys.meeting).toEqual(meeting);
+  });
+
+  it('a null or malformed meeting hotkey falls back to the default (no blank state)', () => {
+    for (const bad of [null, 'AltRight', {}, { key: null }]) {
+      fs.writeFileSync(
+        path.join(dir, 'settings.json'),
+        JSON.stringify({
+          _version: SETTINGS_SCHEMA_VERSION,
+          hotkeys: { primary: null, meeting: bad },
+        }),
+        'utf8',
+      );
+      expect(store.load().settings.hotkeys.meeting).toEqual(DEFAULT_MEETING_HOTKEY);
+    }
   });
 
   it('update() applies mutator and persists', () => {

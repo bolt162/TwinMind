@@ -13,7 +13,7 @@ import { useUpdateState, type InstallBlockReason } from '../hooks/useUpdateState
 import { cn } from './cn';
 import { HotkeyCaptureField } from './HotkeyCaptureField';
 import { DictationPromptField } from './DictationPromptField';
-import type { Hotkey } from '@core/hotkey/HotkeyTypes';
+import { FN_ONLY_HOTKEY, type Hotkey } from '@core/hotkey/HotkeyTypes';
 
 export function SettingsPage() {
   const { settings, loading, save } = useSettings();
@@ -84,20 +84,37 @@ export function SettingsPage() {
         />
       </Section>
 
-      <Section title="Hotkey">
+      <Section title="Hotkeys">
         <div className="space-y-1">
-          <span className="block text-sm">Click below to change hotkey</span>
+          <span className="block text-sm">Dictation hotkey</span>
           <HotkeyCaptureField
             value={(hotkeys.primary as Hotkey | null) ?? null}
             onChange={(v) => setPath('hotkeys.primary', v)}
+            testId="settings-hotkey-dictation"
+            conflictWith={(hotkeys.meeting as Hotkey | null) ?? null}
+            conflictRole="capture notes"
           />
           <span className="block text-xs text-zinc-500">
             Hold = press-to-talk dictation; double-tap = hands-free dictation
-            (single-tap to stop). The hotkey is dictation-only — meetings are
-            started and stopped from the floating button. Supports modifier-only
-            (e.g., right ⌥) or modifier + key (e.g., ⌘⇧D). Setting a non-Fn
-            hotkey here disables the Fn (Globe) key as a built-in dictation
-            shortcut.
+            (single-tap to stop). Supports modifier-only (e.g., right ⌥) or
+            modifier + key (e.g., ⌘⇧D). Setting a non-Fn hotkey here disables
+            the Fn (Globe) key as a built-in dictation shortcut.
+          </span>
+        </div>
+        <div className="space-y-1 pt-2">
+          <span className="block text-sm">Capture notes (meeting) hotkey</span>
+          <HotkeyCaptureField
+            value={(hotkeys.meeting as Hotkey | null) ?? null}
+            onChange={(v) => setPath('hotkeys.meeting', v)}
+            emptyLabel="None"
+            testId="settings-hotkey-meeting"
+            conflictWith={(hotkeys.primary as Hotkey | null) ?? FN_ONLY_HOTKEY}
+            conflictRole="dictation"
+          />
+          <span className="block text-xs text-zinc-500">
+            Double-tap to start a meeting, single-tap to stop. Default: right ⌥.
+            Always active — it only runs while you're not already dictating, and
+            can't be the same combo as your dictation hotkey.
           </span>
         </div>
       </Section>

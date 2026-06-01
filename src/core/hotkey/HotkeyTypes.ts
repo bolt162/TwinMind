@@ -49,6 +49,13 @@ export interface Hotkey {
   readonly key: HotkeyKey | null;
 }
 
+/**
+ * Canonical "use the Globe (Fn) key" hotkey. A dictation hotkey of `null`
+ * means the same thing; this is its explicit form for equality checks (e.g.
+ * verifying the meeting hotkey doesn't collide with an Fn dictation hotkey).
+ */
+export const FN_ONLY_HOTKEY: Hotkey = { modifiers: ['Fn'], key: null };
+
 /** Canonical sort order so two captures of the same combo compare equal. */
 const MODIFIER_ORDER: Record<HotkeyModifier, number> = {
   Fn: 0,

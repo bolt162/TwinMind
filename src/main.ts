@@ -68,6 +68,11 @@ import { AccessibilityWatcher } from '@platform/darwin/AccessibilityWatcher';
 import type { IMicActivityMonitor } from '@platform/IMicActivityMonitor';
 import type { IGlobeKeyManager } from '@platform/IGlobeKeyManager';
 import { hotkeysEqual, type Hotkey } from '@core/hotkey/HotkeyTypes';
+import {
+  isFnOnlyHotkey,
+  meetingCollidesWithDictation,
+  resolveFnAssignment,
+} from '@core/hotkey/hotkeyRouting';
 import { UpdateService } from '@core/update/UpdateService';
 
 // userData folder. Set explicitly (rather than letting Electron derive from
@@ -293,10 +298,22 @@ const CALENDAR_JOIN_GRACE_MS = 2 * 60_000;
 interface ComposedBindings {
   readonly transcriptionUx: TranscriptionUx;
   readonly primaryHotkey: Hotkey | null;
-  /** Unregister fn for the configurable primary hotkey, if any. */
+  /** Unregister fn for the configurable primary (dictation) hotkey, if any. */
   readonly primaryHotkeyUnregister: (() => void) | null;
+  /** The active meeting ("Capture notes") hotkey. Always concrete (no blank
+   *  state); may be Fn-only (driven by the Globe path rather than uiohook). */
+  readonly meetingHotkey: Hotkey | null;
+  /** Unregister fn for the configurable meeting hotkey when it's a uiohook
+   *  binding. Null when meeting is Fn-only (Globe-driven) or skipped on a
+   *  collision with dictation. */
+  readonly meetingHotkeyUnregister: (() => void) | null;
   /** Best-effort dispose for the globe-key gesture subscription, if any. */
   readonly globeKeyDispose: (() => void) | null;
+  /** Reset the Globe (Fn) gesture recognizers' pending timers. Called when a
+   *  Settings change flips which mode Fn drives, so stale tap/hold state from
+   *  the previous assignment can't fire against the new one. No-op when the
+   *  Globe key isn't available. */
+  readonly resetGlobeGestures: () => void;
   readonly powerDispose: () => void;
   /** Removes the calendar reminder due/expired subscriptions. */
   readonly calendarReminderUnsub: () => void;
@@ -713,21 +730,51 @@ function wireIpc(b: IpcBridgeMain): void {
     } else if (!prevNotificationsEnabled && nextNotificationsEnabled) {
       c.calendarSync.scanRemindersNow();
     }
-    // Hot-reload the primary hotkey if it changed.
-    const nextHotkey = (next.hotkeys?.primary ?? null) as Hotkey | null;
-    if (composedBindings && !hotkeysEqual(composedBindings.primaryHotkey, nextHotkey)) {
-      // Re-register: dispose old, attach new on the same composed.
-      composedBindings.primaryHotkeyUnregister?.();
-      const newUnregister =
-        nextHotkey && !isFnOnlyHotkey(nextHotkey) ? registerPrimaryHotkey(c, nextHotkey) : null;
-      composedBindings = {
-        ...composedBindings,
-        primaryHotkey: nextHotkey,
-        primaryHotkeyUnregister: newUnregister,
-      };
-      const s = requireShell();
-      syncFnUsageForHotkey(nextHotkey, { globalDb: s.globalDb, logger: s.logger });
-      broadcastHotkeyChanged(nextHotkey);
+    // Hot-reload either hotkey if it changed. Both are re-registered on the
+    // SAME composed app (no restart). The Fn-usage suppression + Globe routing
+    // depend on the COMBINATION of the two, so recompute those once after both.
+    const nextPrimary = (next.hotkeys?.primary ?? null) as Hotkey | null;
+    const nextMeeting = (next.hotkeys?.meeting ?? null) as Hotkey | null;
+    if (composedBindings) {
+      const prevFnTarget = resolveFnAssignment(
+        composedBindings.primaryHotkey,
+        composedBindings.meetingHotkey,
+      );
+      const primaryChanged = !hotkeysEqual(composedBindings.primaryHotkey, nextPrimary);
+      const meetingChanged = !hotkeysEqual(composedBindings.meetingHotkey, nextMeeting);
+      if (primaryChanged || meetingChanged) {
+        // Re-register only what changed, to avoid needless unregister/register
+        // churn. We DO re-register the meeting binding whenever EITHER changed
+        // though: a dictation change can free up (or create) a collision that
+        // flips meeting eligibility, so its registration must be recomputed.
+        let primaryUnreg = composedBindings.primaryHotkeyUnregister;
+        if (primaryChanged) {
+          composedBindings.primaryHotkeyUnregister?.();
+          primaryUnreg =
+            nextPrimary && !isFnOnlyHotkey(nextPrimary)
+              ? registerPrimaryHotkey(c, nextPrimary)
+              : null;
+        }
+        composedBindings.meetingHotkeyUnregister?.();
+        const meetingUnreg = registerMeetingHotkeyIfEligible(c, nextMeeting, nextPrimary, c.logger);
+        composedBindings = {
+          ...composedBindings,
+          primaryHotkey: nextPrimary,
+          primaryHotkeyUnregister: primaryUnreg,
+          meetingHotkey: nextMeeting,
+          meetingHotkeyUnregister: meetingUnreg,
+        };
+        const s = requireShell();
+        syncFnUsage(resolveFnAssignment(nextPrimary, nextMeeting) !== null, {
+          globalDb: s.globalDb,
+          logger: s.logger,
+        });
+        // If which mode owns Fn flipped, clear any stale gesture state so a
+        // pending tap/hold from the old assignment can't fire on the new one.
+        const nextFnTarget = resolveFnAssignment(nextPrimary, nextMeeting);
+        if (nextFnTarget !== prevFnTarget) composedBindings.resetGlobeGestures();
+        broadcastHotkeyChanged(nextPrimary, nextMeeting);
+      }
     }
     c.notifySettingsChanged();
     return {};
@@ -1107,9 +1154,53 @@ function wireIpc(b: IpcBridgeMain): void {
 }
 
 // ─── Hotkey + globe-key (per-user, but the platform manager lives on shell) ──
+//
+// The pure routing/collision decisions (isFnOnlyHotkey, effectiveDictationHotkey,
+// resolveFnAssignment, meetingCollidesWithDictation) live in @core/hotkey/
+// hotkeyRouting so they're Electron-free + exhaustively unit-tested. Everything
+// below wires Electron side effects (registration, Globe routing, Fn-usage)
+// around them.
 
-function isFnOnlyHotkey(h: Hotkey): boolean {
-  return h.modifiers.length === 1 && h.modifiers[0] === 'Fn' && h.key === null;
+// ─── Shared hotkey actions (the cross-mode lockout lives here) ───────────────
+//
+// All four hotkey entry points — the configurable dictation + meeting hotkeys
+// (uiohook) and the Globe/Fn key routed to either mode — funnel through these
+// helpers so the start/stop rules are identical everywhere.
+//
+// Lockout: starts are idle-gated (a recording of EITHER mode means the
+// orchestrator is not idle, so the other mode's hotkey can't start a second
+// session), and stops are mode-gated (a single-tap only stops a session whose
+// mode matches the hotkey). Net effect: while a meeting records the dictation
+// hotkey is inert, and while a dictation records the meeting hotkey is inert.
+// The app being paused (sleep / device-loss) is also non-idle, so both
+// hotkeys are inert there too.
+
+/** Start hands-free/PTT dictation if allowed. Returns true iff it started
+ *  (callers latch this so a hold only stops the session it itself began). */
+function startDictationViaHotkey(c: ComposedApp): boolean {
+  if (c.orchestrator.state !== 'idle') return false;
+  if (composedBindings?.transcriptionUx.isBlockingNewRecording()) return false;
+  if (!ensureMicGrantedOrBanner('dictation')) return false;
+  c.orchestrator.startDictation();
+  hud?.revealOnActiveDisplay();
+  return true;
+}
+
+/** Start a meeting if allowed (idle + not blocked + mic granted). */
+function startMeetingViaHotkey(c: ComposedApp): void {
+  if (c.orchestrator.state !== 'idle') return;
+  if (composedBindings?.transcriptionUx.isBlockingNewRecording()) return;
+  if (!ensureMicGrantedOrBanner('meeting')) return;
+  c.orchestrator.startMeeting();
+  hud?.revealOnActiveDisplay();
+}
+
+/** Stop the active session ONLY if its mode matches — the mode gate that makes
+ *  a single-tap of one mode's hotkey inert during the other mode's recording. */
+function stopIfActiveMode(c: ComposedApp, mode: 'dictation' | 'meeting'): void {
+  if (c.orchestrator.state === 'recording' && c.orchestrator.snapshot().mode === mode) {
+    c.orchestrator.stop('user');
+  }
 }
 
 /**
@@ -1144,25 +1235,26 @@ function loadFnUsageNative(logger: Shell['logger']): {
 }
 
 /**
- * Sync the macOS "Press 🌐 key to:" preference against the active hotkey.
+ * Sync the macOS "Press 🌐 key to:" preference against the active hotkeys.
  *
- *  - Target=Fn (hotkey is null OR Fn-only): record the user's current
- *    value (or a "not-owned" sentinel if it was already 0), then set 0.
- *  - Target=non-Fn: restore the previously saved value if we still own
- *    the state (OS still at 0). If the user changed it externally we
- *    silently relinquish ownership without overwriting.
+ *  - `fnActive=true` (Fn drives dictation OR meeting): record the user's
+ *    current value (or a "not-owned" sentinel if it was already 0), then
+ *    set 0 so Fn doesn't pop the emoji panel.
+ *  - `fnActive=false` (neither mode uses Fn): restore the previously saved
+ *    value if we still own the state (OS still at 0). If the user changed
+ *    it externally we silently relinquish ownership without overwriting.
  *
  * The saved value lives in GlobalDb.kv so a crash / force-kill / mid-
  * session quit still restores on next launch. Machine-scoped because the
  * OS preference is too.
  */
-function syncFnUsageForHotkey(
-  hotkey: Hotkey | null,
+function syncFnUsage(
+  fnActive: boolean,
   deps: { globalDb: Shell['globalDb']; logger: Shell['logger'] },
 ): void {
   const fn = loadFnUsageNative(deps.logger);
   if (!fn) return;
-  const target = hotkey === null || isFnOnlyHotkey(hotkey);
+  const target = fnActive;
   const cur = fn.get();
   const saved = deps.globalDb.getFnUsageSaved();
   if (target) {
@@ -1189,7 +1281,7 @@ function syncFnUsageForHotkey(
  * Restore the saved AppleFnUsageType value if we still own the OS state.
  *
  * Called when no Fn-driven hotkey is active: sign-out, app quit, and the
- * non-Fn branch of `syncFnUsageForHotkey`. Idempotent — repeated calls
+ * non-Fn branch of `syncFnUsage`. Idempotent — repeated calls
  * after a successful restore are no-ops.
  */
 function restoreFnUsageIfOwned(
@@ -1224,46 +1316,27 @@ function restoreFnUsageIfOwned(
 }
 
 function registerPrimaryHotkey(c: ComposedApp, hotkey: Hotkey): () => void {
-  let primaryHoldStarted = false;
-  // The hotkey is dictation-only. Hold-to-talk is the original short-form
-  // gesture; double-tap starts a CONSTANT dictation (runs until single-tap
-  // stops it). Meeting mode is no longer reachable from the hotkey — the
-  // floating "Capture notes" button on the HUD is the only entry point.
+  // Dictation hotkey. Hold = press-to-talk; double-tap = hands-free dictation
+  // (runs until single-tap stops it); single-tap = stop hands-free dictation.
+  // All gating (idle-only start, mic, the cross-mode lockout) lives in the
+  // shared helpers so every entry point behaves identically.
+  let holdStarted = false;
   const gesture = new HotkeyGestureRecognizer({
     onHoldStart: () => {
-      if (
-        c.orchestrator.state === 'idle' &&
-        !composedBindings?.transcriptionUx.isBlockingNewRecording()
-      ) {
-        if (!ensureMicGrantedOrBanner('dictation')) return;
-        c.orchestrator.startDictation();
-        hud?.revealOnActiveDisplay();
-        primaryHoldStarted = true;
-      }
+      holdStarted = startDictationViaHotkey(c);
     },
     onHoldEnd: () => {
-      if (primaryHoldStarted && c.orchestrator.state === 'recording') {
-        c.orchestrator.stop('user');
-      }
-      primaryHoldStarted = false;
+      // Only stop the dictation THIS hold started. If a meeting is recording,
+      // startDictationViaHotkey returned false (idle-gated), so holdStarted is
+      // false and this is a no-op — the meeting is untouched.
+      if (holdStarted && c.orchestrator.state === 'recording') c.orchestrator.stop('user');
+      holdStarted = false;
     },
     onDoubleTap: () => {
-      if (
-        c.orchestrator.state === 'idle' &&
-        !composedBindings?.transcriptionUx.isBlockingNewRecording()
-      ) {
-        if (!ensureMicGrantedOrBanner('dictation')) return;
-        c.orchestrator.startDictation();
-        hud?.revealOnActiveDisplay();
-      }
+      startDictationViaHotkey(c);
     },
     onSingleTap: () => {
-      // Stop ONLY constant dictation (i.e. the kind started by double-tap or
-      // by the main pill). Single-tap during a meeting is a no-op — meetings
-      // must be stopped from the meeting button.
-      if (c.orchestrator.state === 'recording' && c.orchestrator.snapshot().mode === 'dictation') {
-        c.orchestrator.stop('user');
-      }
+      stopIfActiveMode(c, 'dictation');
     },
   });
   return c.platform.hotkeys.registerPressRelease({
@@ -1277,6 +1350,63 @@ function registerPrimaryHotkey(c: ComposedApp, hotkey: Hotkey): () => void {
       gesture.release();
     },
   });
+}
+
+/**
+ * Meeting ("Capture notes") hotkey. Double-tap starts a meeting; single-tap
+ * stops it; press-and-hold is intentionally inert (meetings are long-form, no
+ * push-to-talk). Same shared guards as dictation, so it does nothing while a
+ * dictation (hands-free or PTT) is recording.
+ *
+ * Only ever called for a concrete, non-Fn hotkey that doesn't collide with
+ * dictation — the eligibility check lives in `registerMeetingHotkeyIfEligible`.
+ */
+function registerMeetingHotkey(c: ComposedApp, hotkey: Hotkey): () => void {
+  const gesture = new HotkeyGestureRecognizer({
+    onDoubleTap: () => {
+      startMeetingViaHotkey(c);
+    },
+    onSingleTap: () => {
+      stopIfActiveMode(c, 'meeting');
+    },
+  });
+  return c.platform.hotkeys.registerPressRelease({
+    hotkey,
+    onPress: () => {
+      if (!onboardingComplete) return;
+      gesture.press();
+    },
+    onRelease: () => {
+      if (!onboardingComplete) return;
+      gesture.release();
+    },
+  });
+}
+
+/**
+ * Register the meeting hotkey via uiohook iff it's eligible:
+ *  - non-null (always true today — there's no blank state),
+ *  - not Fn-only (Fn is driven by the Globe path, not uiohook),
+ *  - not equal to dictation's effective hotkey (collision backstop; the
+ *    capture UI already blocks this, but skipping here prevents a double-fire
+ *    if a duplicate ever slips through, e.g. a hand-edited settings.json).
+ * Returns the unregister fn, or null when not registered.
+ */
+function registerMeetingHotkeyIfEligible(
+  c: ComposedApp,
+  meeting: Hotkey | null,
+  primary: Hotkey | null,
+  logger: ComposedApp['logger'],
+): (() => void) | null {
+  if (!meeting) return null;
+  if (isFnOnlyHotkey(meeting)) return null;
+  if (meetingCollidesWithDictation(meeting, primary)) {
+    logger.warn('meeting hotkey collides with dictation hotkey; skipping registration', {
+      meeting,
+    });
+    return null;
+  }
+  return registerMeetingHotkey(c, meeting);
 }
 
 // ─── Compose-bindings lifecycle ─────────────────────────────────────────────
@@ -1340,65 +1470,72 @@ function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
     },
   });
 
-  // ─── Primary hotkey ──────────────────────────────────────────────────────
-  const primary = c.settings.load().settings.hotkeys.primary;
+  // ─── Configurable hotkeys (dictation + meeting) ──────────────────────────
+  const { primary, meeting } = c.settings.load().settings.hotkeys;
+  // Dictation registers via uiohook only when it's a concrete non-Fn combo;
+  // a null/Fn-only dictation hotkey is driven by the Globe path below.
   const primaryUnreg =
     primary && !isFnOnlyHotkey(primary) ? registerPrimaryHotkey(c, primary) : null;
-  syncFnUsageForHotkey(primary, { globalDb: s.globalDb, logger: s.logger });
+  // Meeting registers via uiohook when concrete, non-Fn, and non-colliding;
+  // an Fn-only meeting hotkey is driven by the Globe path below.
+  const meetingUnreg = registerMeetingHotkeyIfEligible(c, meeting, primary, c.logger);
+  // The OS "Press 🌐 to:" emoji panel is suppressed whenever Fn drives EITHER
+  // mode (dictation default or a user-assigned Fn meeting hotkey).
+  syncFnUsage(resolveFnAssignment(primary, meeting) !== null, {
+    globalDb: s.globalDb,
+    logger: s.logger,
+  });
 
   // ─── Globe (Fn) key ──────────────────────────────────────────────────────
+  // One physical key, routed to whichever mode currently owns Fn. Two gesture
+  // recognizers (dictation + meeting) share the same shared start/stop helpers,
+  // so the cross-mode lockout holds on the Fn path too.
   let globeKeyDispose: (() => void) | null = null;
+  let resetGlobeGestures: () => void = () => {};
   if (s.platform.globeKey) {
     const globe = s.platform.globeKey;
     let globeHoldStarted = false;
-    const globeGesture = new HotkeyGestureRecognizer({
+    const dictationGesture = new HotkeyGestureRecognizer({
       onHoldStart: () => {
-        if (
-          c.orchestrator.state === 'idle' &&
-          !transcriptionUx.isBlockingNewRecording()
-        ) {
-          if (!ensureMicGrantedOrBanner('dictation')) return;
-          c.orchestrator.startDictation();
-          hud?.revealOnActiveDisplay();
-          globeHoldStarted = true;
-        }
+        globeHoldStarted = startDictationViaHotkey(c);
       },
       onHoldEnd: () => {
-        if (globeHoldStarted && c.orchestrator.state === 'recording') {
-          c.orchestrator.stop('user');
-        }
+        if (globeHoldStarted && c.orchestrator.state === 'recording') c.orchestrator.stop('user');
         globeHoldStarted = false;
       },
       onDoubleTap: () => {
-        // Globe-key is dictation-only, same rules as the configurable
-        // primary hotkey above. Meeting mode is only reachable via the
-        // floating "Capture notes" button on the HUD.
-        if (
-          c.orchestrator.state === 'idle' &&
-          !transcriptionUx.isBlockingNewRecording()
-        ) {
-          if (!ensureMicGrantedOrBanner('dictation')) return;
-          c.orchestrator.startDictation();
-          hud?.revealOnActiveDisplay();
-        }
+        startDictationViaHotkey(c);
       },
       onSingleTap: () => {
-        if (c.orchestrator.state === 'recording' && c.orchestrator.snapshot().mode === 'dictation') {
-          c.orchestrator.stop('user');
-        }
+        stopIfActiveMode(c, 'dictation');
       },
     });
-    globe.start();
-    // Suppress the Globe (Fn) gesture exactly when a NON-Fn primary hotkey is
-    // active, so Fn and the custom hotkey aren't both live. Read the LIVE
-    // hotkey from `composedBindings` (updated on every SETTINGS_SET) rather
-    // than the `primary` captured at attach time — otherwise switching away
-    // from Fn would leave Fn erroneously active (two hotkeys), and the value
-    // would never reflect later changes within the session.
-    const globeSuppressed = () => {
-      const active = composedBindings?.primaryHotkey ?? null;
-      return active !== null && !isFnOnlyHotkey(active);
+    const meetingGesture = new HotkeyGestureRecognizer({
+      onDoubleTap: () => {
+        startMeetingViaHotkey(c);
+      },
+      onSingleTap: () => {
+        stopIfActiveMode(c, 'meeting');
+      },
+    });
+    resetGlobeGestures = () => {
+      dictationGesture.dispose();
+      meetingGesture.dispose();
+      globeHoldStarted = false;
     };
+    // Which mode Fn drives RIGHT NOW. Read live from composedBindings (updated
+    // on every SETTINGS_SET) so a Settings change takes effect without a
+    // restart; fall back to the attach-time values before composedBindings is
+    // assigned. `null` means neither mode is on Fn → Globe is suppressed.
+    const fnTarget = (): 'dictation' | 'meeting' | null =>
+      resolveFnAssignment(
+        composedBindings ? composedBindings.primaryHotkey : primary,
+        composedBindings ? composedBindings.meetingHotkey : meeting,
+      );
+    // Latch the recognizer a press routed to, so the matching release goes to
+    // the SAME one even if the assignment flips mid-press.
+    let routed: 'dictation' | 'meeting' | null = null;
+    globe.start();
     globe.onPress(() => {
       if (hotkeyCaptureWebContents && bridge) {
         try {
@@ -1411,9 +1548,10 @@ function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
         }
         return;
       }
-      if (globeSuppressed()) return;
       if (!onboardingComplete) return;
-      globeGesture.press();
+      routed = fnTarget();
+      if (routed === 'dictation') dictationGesture.press();
+      else if (routed === 'meeting') meetingGesture.press();
     });
     globe.onRelease(() => {
       if (hotkeyCaptureWebContents && bridge) {
@@ -1427,9 +1565,10 @@ function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
         }
         return;
       }
-      if (globeSuppressed()) return;
       if (!onboardingComplete) return;
-      globeGesture.release();
+      if (routed === 'dictation') dictationGesture.release();
+      else if (routed === 'meeting') meetingGesture.release();
+      routed = null;
     });
     globeKeyDispose = () => globe.stop();
   }
@@ -1745,7 +1884,10 @@ function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
     transcriptionUx,
     primaryHotkey: primary,
     primaryHotkeyUnregister: primaryUnreg,
+    meetingHotkey: meeting,
+    meetingHotkeyUnregister: meetingUnreg,
     globeKeyDispose,
+    resetGlobeGestures,
     powerDispose: () => power.destroy(),
     calendarReminderUnsub,
     calendarPowerUnsub,
@@ -1769,6 +1911,7 @@ function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
 
 function detachComposedBindings(b: ComposedBindings): void {
   b.primaryHotkeyUnregister?.();
+  b.meetingHotkeyUnregister?.();
   b.globeKeyDispose?.();
   b.powerDispose();
   b.calendarReminderUnsub();
@@ -1809,7 +1952,7 @@ async function swapComposedTo(userId: string | null): Promise<void> {
   // each app is relaunched. Keeping the value monotonic at 0 (set once, never
   // reset while Fn is the hotkey) is what makes Fn reliably suppress the emoji
   // panel. The user's prior value is still restored on the deliberate switch to
-  // a non-Fn hotkey — see syncFnUsageForHotkey's non-Fn branch.
+  // a non-Fn hotkey — see syncFnUsage's non-Fn branch.
   if (userId !== null) {
     composed = await s.composeForUser(userId);
     composedBindings = attachComposedBindings(composed, s);
@@ -1867,9 +2010,9 @@ function broadcastRecordingState(b: IpcBridgeMain, c: ComposedApp): void {
   }
 }
 
-function broadcastHotkeyChanged(next: Hotkey | null): void {
+function broadcastHotkeyChanged(primary: Hotkey | null, meeting: Hotkey | null): void {
   if (!bridge) return;
-  const payload = { primary: next };
+  const payload = { primary, meeting };
   const targets: WebContents[] = [];
   if (hud) targets.push(hud.webContents());
   for (const w of BrowserWindow.getAllWindows()) targets.push(w.webContents);
@@ -2459,7 +2602,7 @@ app.on('before-quit', async (event) => {
   // emoji panel reappears until each app is relaunched. Keeping 0 monotonic
   // across quit/relaunch is what reliably suppresses the panel for Fn users.
   // The prior value is restored only on a deliberate switch to a non-Fn hotkey
-  // (syncFnUsageForHotkey's non-Fn branch).
+  // (syncFnUsage's non-Fn branch).
   await shell.shutdown();
   shell = null;
   audioProcessHandle?.kill();
