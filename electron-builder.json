@@ -28,6 +28,16 @@
     "owner": "thirdear-ai",
     "repo": "twinmind-desktop-releases"
   },
+  "dmg": {
+    "title": "TwinMind",
+    "background": "resources/dmg/background.tiff",
+    "window": { "width": 729, "height": 587 },
+    "iconSize": 96,
+    "contents": [
+      { "x": 200, "y": 275, "type": "file" },
+      { "x": 528, "y": 275, "type": "link", "path": "/Applications" }
+    ]
+  },
   "mac": {
     "icon": "resources/mac/icon.icns",
     "category": "public.app-category.productivity",
