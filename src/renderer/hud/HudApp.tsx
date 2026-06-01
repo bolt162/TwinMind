@@ -554,37 +554,33 @@ export function HudApp() {
   return (
     <div className="flex h-full w-full items-center justify-center">
       {/*
-        Layout wrapper only — NO hover handlers and NO data-hud-interactive
-        attribute. Hover is per-button: the Dictate pill is the only entry
-        point that flips `hovered` to true; Home + Capture notes have their
-        own onMouseEnter to KEEP it true while the cursor traverses to
-        them. The 350 ms grace timer in `setGroupHovered(false)` covers
-        the brief 8 px gap traversal between visible buttons.
-        Side effect: the 8 px gaps between buttons are now click-through,
-        which is correct — they're not interactive surfaces.
-        Previously this wrapper had a full-row hover hit-box that fired
-        even when the cursor was over empty space where Capture notes
-        WOULD appear if hovered — surfacing the buttons unintentionally.
+        Wrapper is layout only — NO hover handlers, NO data-hud-interactive.
+        Hover is per-button: each button's own onMouseEnter flips `hovered`
+        true and KEEPS it true as the cursor traverses between them; the 350 ms
+        grace timer in `setGroupHovered(false)` covers the gap traversal.
+
+        The main pill is the ONLY in-flow child, so the outer `justify-center`
+        centers IT — not a [Home][pill][Dictate] group — in the 480px window.
+        That keeps the idle pill, and the banner it morphs into, truly
+        window-centered, matching FloatingHudWindow's centered-bounds assumption
+        so wide banners don't clip at the window/screen edge.
+
+        Home + Dictate are absolutely positioned at the pill's edges, so they
+        flank it on hover WITHOUT shifting it (no jump). `right-full`/`left-full`
+        pin a flank just outside the pill; the 8px gap is `mr-2`/`ml-2`. Near the
+        RIGHT screen edge (edgeAnchor.x === 'right') we swap sides so the wide
+        Dictate button stays inward and only the 28px Home trails toward the
+        edge — same intent the old flex-row-reverse had.
       */}
-      <div
-        className={[
-          'flex items-center gap-2',
-          // Group layout is [Home] [main pill] [Dictate]. The main (middle)
-          // pill — now the "Capture Notes" entry — is the widest element. When
-          // it hugs the RIGHT edge of workArea, default flex-row pushes the
-          // trailing button off the edge; flex-row-reverse swaps the order so
-          // the small (28 px) Home button trails the main pill instead of the
-          // big pill overflowing. Left edge intentionally NOT flipped — reversing
-          // there would push the big main pill off-screen instead of Home (small).
-          edgeAnchor.x === 'right' ? 'flex-row-reverse' : '',
-        ]
-          .filter(Boolean)
-          .join(' ')}
-      >
+      <div className="relative flex items-center">
       <HomeButton
         visible={hoverButtonsVisible}
         onEnter={() => setGroupHovered(true)}
         onLeave={() => setGroupHovered(false)}
+        className={[
+          'absolute top-1/2 -translate-y-1/2',
+          edgeAnchor.x === 'right' ? 'left-full ml-2' : 'right-full mr-2',
+        ].join(' ')}
       />
       <button
         type="button"
@@ -772,6 +768,10 @@ export function HudApp() {
         canStart={recording === 'idle' && txState.kind === 'idle'}
         onEnter={() => setGroupHovered(true)}
         onLeave={() => setGroupHovered(false)}
+        className={[
+          'absolute top-1/2 -translate-y-1/2',
+          edgeAnchor.x === 'right' ? 'right-full mr-2' : 'left-full ml-2',
+        ].join(' ')}
         onStart={() => {
           void window.electronAPI.recording.startDictation().catch(() => {});
         }}
@@ -798,6 +798,7 @@ function DictateButton({
   onMouseDown,
   getDragMoved,
   clearDragMoved,
+  className,
 }: {
   visible: boolean;
   /** Meeting hotkey label shown as a hint chip; null hides the chip. */
@@ -812,6 +813,8 @@ function DictateButton({
   getDragMoved?: () => boolean;
   /** Resets the shared drag flag after we've consumed it in handleClick. */
   clearDragMoved?: () => void;
+  /** Positioning classes from the parent (absolute flank placement). */
+  className?: string;
 }) {
   const handleClick = () => {
     // Same guard as the main pill: if the user dragged the HUD while
@@ -844,6 +847,7 @@ function DictateButton({
         visible
           ? 'opacity-100 text-white/85 hover:text-white'
           : 'pointer-events-none opacity-0 text-white/85',
+        className ?? '',
       ].join(' ')}
     >
       <Mic className="h-3.5 w-3.5" />
@@ -898,10 +902,13 @@ function HomeButton({
   visible,
   onEnter,
   onLeave,
+  className,
 }: {
   visible: boolean;
   onEnter: () => void;
   onLeave: () => void;
+  /** Positioning classes from the parent (absolute flank placement). */
+  className?: string;
 }) {
   const onClick = () => {
     void window.electronAPI.main.showHome().catch(() => {});
@@ -920,6 +927,7 @@ function HomeButton({
         'text-white/80 hover:text-white',
         'transition-opacity duration-150',
         visible ? 'opacity-100' : 'pointer-events-none opacity-0',
+        className ?? '',
       ].join(' ')}
     >
       <Home className="h-3.5 w-3.5" />

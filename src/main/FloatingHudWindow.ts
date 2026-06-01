@@ -31,28 +31,22 @@ const HUD_HEIGHT = 124;
 const DISPLAY_MARGIN = 24;
 
 // ─── Pill geometry inside the 480 × 124 transparent window ──────────────────
-// The idle pill is the MIDDLE item in a flex group (Home + Dictate pill +
-// Capture notes + 2 gaps = 220 px) that's centered horizontally. So the
-// pill sits 166–222 px from the window's left edge in idle. Drag clamping
-// keeps THIS 56 × 32 rectangle inside the cursor-nearest display's
-// workArea — the surrounding transparent surround is allowed to extend
-// past the workArea edges. MUST match `pillWidth('idle') / PILL_HEIGHT_IDLE`
-// in the renderer (HudApp.tsx) or the drag clamp drifts.
+// The idle pill is CENTERED in the window. The renderer makes the main pill
+// the only in-flow child of a `justify-center` wrapper; Home + Dictate are
+// absolutely positioned flanks that don't shift it. So the pill's left edge
+// sits at (480 - 56) / 2 = 212. Drag clamping keeps THIS 56 × 32 rectangle
+// inside the cursor-nearest display's workArea — the surrounding transparent
+// surround (incl. the absolute flanks) is allowed to extend past the workArea
+// edges. MUST match `pillWidth('idle') / PILL_HEIGHT_IDLE` in the renderer
+// (HudApp.tsx) or the drag clamp drifts.
 const PILL_IDLE_WIDTH = 56;
 const PILL_IDLE_HEIGHT = 32;
-// Static layout anchor: positions the idle pill within the 480px window
-// based on the SUM of all rendered children (incl. opacity-0 siblings).
-// Idle layout: [Home(28)] + 8 + [Dictate pill(56)] + 8 + [Capture notes(~120)]
-// = 220. With justify-center, the group's left edge sits at
-// (480 - 220) / 2 = 130. The Dictate pill is the SECOND child of the
-// group, so its left edge is at group-left + Home(28) + gap(8) = 166.
-// Get this wrong and drag clamping doesn't match the rendered pill
-// position → pill can be dragged off-screen.
-const HOVER_GROUP_WIDTH = 220;
-const HOME_BUTTON_WIDTH = 28;
-const GROUP_GAP = 8;
-const PILL_OFFSET_X =
-  Math.round((HUD_WIDTH - HOVER_GROUP_WIDTH) / 2) + HOME_BUTTON_WIDTH + GROUP_GAP;
+// Centered idle pill: left edge = (window − pill) / 2. Because the pill is
+// genuinely window-centered (not the middle of an asymmetric group), this also
+// makes every banner — which morphs from this same pill — centered, matching
+// the centered-bounds assumption in `computeWindowPosForState` so wide banners
+// no longer clip at the window/screen edge.
+const PILL_OFFSET_X = Math.round((HUD_WIDTH - PILL_IDLE_WIDTH) / 2);
 // Dynamic visible bounds in hover-idle: Home(28) + 8 gap + main pill
 // (expanded ~140) + 8 gap + Capture notes pill(~120) ≈ 304. Used only by the
 // workArea clamping check below — if the user has the HUD dragged near
@@ -531,8 +525,11 @@ function clampPillToWorkArea(targetX: number, targetY: number): { x: number; y: 
  * the state returns to a small one, the caller restores to the anchor.
  *
  * Visible content for a state is assumed centered horizontally + vertically
- * in the HUD window (which matches the renderer's `items-center justify-center`
- * outer flex).
+ * in the HUD window. The renderer guarantees this: the main pill (and every
+ * banner it morphs into) is the only in-flow child of the `items-center
+ * justify-center` wrapper, with Home/Dictate as absolute flanks that don't
+ * shift it. So this centered-bounds math matches what's actually drawn, which
+ * is what keeps wide banners from clipping at the workArea edge.
  */
 function computeWindowPosForState(
   visual: HudPillVisual,
