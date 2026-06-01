@@ -76,7 +76,7 @@ test('D2 HUD pill transitions through recording states for a meeting', async ({ 
   await expect(pill).toHaveAttribute('data-hud-recording', 'idle');
   await expect(pill).toHaveAttribute('data-hud-visual', 'idle');
 
-  // Start a meeting via the same IPC the HUD's "Capture Notes" button fires.
+  // Start a meeting via the same IPC the HUD's middle "Capture Notes" pill fires.
   // Driving it from main page rather than HUD page sidesteps the HUD's
   // click-through hit-testing (the HUD is transparent and its mouse-ignore
   // toggling makes button clicks flaky to drive from Playwright directly).

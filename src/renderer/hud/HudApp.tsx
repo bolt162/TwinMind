@@ -65,8 +65,9 @@ interface DeviceLostState {
 export function HudApp() {
   const [recording, setRecording] = useState<RecordingState>('idle');
   // Mode is read from the same RECORDING_STATE_CHANGED push. We need it to
-  // route clicks: the main pill drives dictation, the meeting button drives
-  // meeting mode, and each one is disabled while the OTHER mode is recording.
+  // route clicks: the main (middle) pill starts meetings (Capture Notes), the
+  // right-hand button starts dictation, and the main pill is the shared
+  // stop/recording surface for whichever mode is active.
   const [mode, setMode] = useState<RecordingMode>('idle');
   const [txState, setTxState] = useState<TranscriptionUiState>({ kind: 'idle' });
   const [hovered, setHovered] = useState(false);
@@ -200,9 +201,9 @@ export function HudApp() {
   // ─── Subscriptions ──────────────────────────────────────────────────────
   useEffect(() => {
     const unsubRec = window.electronAPI.on.recordingStateChanged((e) => {
-      // Mode is part of the push payload; the HUD uses it to decide which
-      // affordance owns the recording state (main pill for dictation, the
-      // new "Capture notes" button for meetings).
+      // Mode is part of the push payload. The main pill is the shared
+      // recording surface for BOTH modes; mode only drives which stop call the
+      // pill issues (stopDictation vs stopMeeting) and its aria-label.
       setMode(e.mode);
       if (e.state === 'starting' || e.state === 'recording' || e.state === 'stopping') {
         setRecording(e.state);
@@ -529,7 +530,15 @@ export function HudApp() {
     if (accessibilityRequired) return;
     if (resumePrompt) return;
     if (recording === 'idle' && txState.kind === 'idle') {
-      void window.electronAPI.recording.startDictation().catch(() => {});
+      // Idle click now starts a MEETING (Capture Notes) — the middle pill's
+      // identity. Capture the returned sessionId so the stop branch below can
+      // stopMeeting. (The right-hand button starts dictation.)
+      void window.electronAPI.recording
+        .startMeeting()
+        .then((r) => {
+          sessionIdRef.current = r.sessionId;
+        })
+        .catch(() => {});
     } else if (isRecording && mode === 'dictation') {
       void window.electronAPI.recording.stopDictation().catch(() => {});
     } else if (isRecording && mode === 'meeting') {
@@ -560,13 +569,13 @@ export function HudApp() {
       <div
         className={[
           'flex items-center gap-2',
-          // Group layout is [Home] [Dictate] [Capture notes]. When the pill is
-          // hugging the RIGHT edge of workArea, default flex-row puts Take
-          // Notes off the edge; flex-row-reverse swaps the order so the
-          // small (28 px) Home button trails the pill instead of the wider
-          // (~120 px) Capture notes pill — much less overflow. Left edge
-          // intentionally NOT flipped because reversing there would push
-          // Capture notes (big) off-screen instead of Home (small).
+          // Group layout is [Home] [main pill] [Dictate]. The main (middle)
+          // pill — now the "Capture Notes" entry — is the widest element. When
+          // it hugs the RIGHT edge of workArea, default flex-row pushes the
+          // trailing button off the edge; flex-row-reverse swaps the order so
+          // the small (28 px) Home button trails the main pill instead of the
+          // big pill overflowing. Left edge intentionally NOT flipped — reversing
+          // there would push the big main pill off-screen instead of Home (small).
           edgeAnchor.x === 'right' ? 'flex-row-reverse' : '',
         ]
           .filter(Boolean)
@@ -605,7 +614,7 @@ export function HudApp() {
                         ? 'Accessibility permission required; open settings to restore Fn dictation'
                         : visual === 'resumeRecording'
                           ? 'Recording paused by sleep; resume or end'
-                          : 'Start dictation'
+                          : 'Start meeting'
         }
         className={[
           // justify-center keeps single-child states (idle EQ glyph,
@@ -633,7 +642,10 @@ export function HudApp() {
           // Hover-idle width grows with the hotkey label so long bindings
           // ("Left ⌘ + Right ⇧ + D") aren't clipped while short ones ("Fn",
           // "Right ⌥") stay tight. Other visual states use fixed widths.
-          width: visual === 'hoverIdle' ? hoverIdleWidth(hotkeyLabel) : pillWidth(visual),
+          width:
+            visual === 'hoverIdle'
+              ? hoverIdleWidth('Capture Notes', meetingHotkeyLabel ?? '')
+              : pillWidth(visual),
           height: pillHeight(visual),
         }}
       >
@@ -656,13 +668,15 @@ export function HudApp() {
             }}
           >
             <style>{HOVER_CONTENT_KEYFRAMES}</style>
-            <Mic className="h-3.5 w-3.5 text-white/85" />
-            <span className="text-[11px] font-medium tracking-wide text-white/85">
-              Dictate
+            <CaptureNotesBars className="text-white/85" />
+            <span className="whitespace-nowrap text-[11px] font-medium tracking-wide text-white/85">
+              Capture Notes
             </span>
-            <span className="ml-auto shrink-0 rounded-md border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] font-medium leading-none text-white/75">
-              {hotkeyLabel}
-            </span>
+            {meetingHotkeyLabel && (
+              <span className="ml-auto shrink-0 rounded-md border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] font-medium leading-none text-white/75">
+                {meetingHotkeyLabel}
+              </span>
+            )}
           </span>
         )}
         {visual === 'busy' && (
@@ -738,18 +752,18 @@ export function HudApp() {
         )}
       </button>
       {/*
-        Conditional render — not just opacity-0 — so Capture notes is COMPLETELY
-        gone from the DOM/layout whenever a recording session is active (either
-        mode). The main pill IS the stop affordance for both modes, so this
-        button is start-only. Pops back into the layout when the session
-        ends (no transition; instant reappearance).
+        Conditional render — not just opacity-0 — so the Dictate button is
+        COMPLETELY gone from the DOM/layout whenever a recording session is
+        active (either mode). The main pill IS the stop affordance for both
+        modes, so this button is start-only. Pops back into the layout when the
+        session ends (no transition; instant reappearance).
       */}
       {recording === 'idle' && (
-      <MeetingButton
+      <DictateButton
         visible={hoverButtonsVisible}
-        hotkeyLabel={meetingHotkeyLabel}
-        // Drag plumbing — share the parent's drag refs so Capture notes is a
-        // valid grab-handle for moving the HUD, same as the Dictate pill.
+        hotkeyLabel={hotkeyLabel}
+        // Drag plumbing — share the parent's drag refs so the Dictate button is
+        // a valid grab-handle for moving the HUD, same as the main pill.
         // getDragMoved/clearDragMoved let handleClick suppress its own
         // start action when a drag ended over the button.
         onMouseDown={onMouseDown}
@@ -759,12 +773,7 @@ export function HudApp() {
         onEnter={() => setGroupHovered(true)}
         onLeave={() => setGroupHovered(false)}
         onStart={() => {
-          void window.electronAPI.recording
-            .startMeeting()
-            .then((r) => {
-              sessionIdRef.current = r.sessionId;
-            })
-            .catch(() => {});
+          void window.electronAPI.recording.startDictation().catch(() => {});
         }}
       />
       )}
@@ -774,12 +783,12 @@ export function HudApp() {
 }
 
 /**
- * "Capture notes" — the start-only entry point for meeting mode. Renders
- * only while no session is active; clicking it starts a meeting, after
+ * "Dictate" — the start-only entry point for dictation mode. Renders
+ * only while no session is active; clicking it starts a dictation, after
  * which the main pill takes over as the recording HUD (waveform + timer +
- * white stop square) and stops the meeting on click.
+ * white stop square) and stops the dictation on click.
  */
-function MeetingButton({
+function DictateButton({
   visible,
   hotkeyLabel,
   canStart,
@@ -822,9 +831,9 @@ function MeetingButton({
       onMouseDown={onMouseDown}
       onMouseEnter={onEnter}
       onMouseLeave={onLeave}
-      aria-label="Capture Notes"
+      aria-label="Dictate"
       data-hud-interactive="true"
-      data-testid="hud-capture-notes-button"
+      data-testid="hud-dictate-button"
       className={[
         // h-8 (32 px) intentionally matches PILL_HEIGHT_EXPANDED on the
         // main pill so the two pills sit at the same baseline in
@@ -837,9 +846,9 @@ function MeetingButton({
           : 'pointer-events-none opacity-0 text-white/85',
       ].join(' ')}
     >
-      <CaptureNotesBars />
+      <Mic className="h-3.5 w-3.5" />
       <span className="text-[11px] font-medium tracking-wide">
-        Capture Notes
+        Dictate
       </span>
       {hotkeyLabel && (
         <span className="ml-0.5 rounded bg-white/15 px-1 py-px font-mono text-[9px] leading-none tracking-wide text-white/70">
@@ -857,13 +866,15 @@ function MeetingButton({
  * text color (white/85 → white on hover) drives the bar fill — matches
  * how the previous lucide icon picked up text color.
  */
-function CaptureNotesBars() {
+function CaptureNotesBars({ className }: { className?: string }) {
   // `items-center` (not `items-end`) so the middle bar protrudes past
   // both the top AND bottom of the outer bars — reads as a centered
-  // equalizer icon `| | |` instead of a rising bar chart.
+  // equalizer icon `| | |` instead of a rising bar chart. Render this
+  // directly as a flex child (don't wrap it in a plain inline <span>) — an
+  // inline wrapper adds a line-height/baseline gap that pushes the bars down.
   return (
     <span
-      className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center gap-[1.5px]"
+      className={`inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center gap-[1.5px] ${className ?? ''}`}
       aria-hidden
     >
       <span className="block w-[1.5px] rounded-full bg-current" style={{ height: 7 }} />
@@ -979,10 +990,17 @@ function pillWidth(v: PillVisual): number {
  * (~18px). The label itself is estimated at ~6.5px per char (the chip uses
  * a tabular-ish 10px font).
  */
-function hoverIdleWidth(label: string): number {
-  const FIXED = 24 + 14 + 6 + 48 + 18;
+function hoverIdleWidth(actionLabel: string, hotkeyLabel: string): number {
+  // Width must fit: icon + the action word ("Capture Notes") + the hotkey chip.
+  // Both variable-length strings are measured here so the pill never wraps or
+  // clips, regardless of the label. The previous version baked in a fixed
+  // allowance sized for "Dictate" and broke for longer words.
+  const FIXED = 24 + 14 + 6 + 18; // icon + gaps + chip padding + pill padding
   const PER_CHAR = 6.5;
-  return Math.max(140, Math.round(FIXED + label.length * PER_CHAR));
+  return Math.max(
+    140,
+    Math.round(FIXED + (actionLabel.length + hotkeyLabel.length) * PER_CHAR),
+  );
 }
 
 function pillHeight(v: PillVisual): number {
