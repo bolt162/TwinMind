@@ -31,4 +31,16 @@ export interface IMicActivityMonitor {
    * in which case callers treat the source as unknown.
    */
   currentSource?(): MicCaptureSource | null;
+
+  /**
+   * Best-effort: EVERY process currently capturing the default-input mic.
+   * Returns `null` when the source list can't be determined (older macOS,
+   * audio-capture not granted, query failed) — distinct from `[]`, which means
+   * "supported, nobody capturing". The meeting auto-stop watcher needs the full
+   * list (not just `currentSource`'s single best) so it can tell whether a
+   * SPECIFIC detected app is still capturing even while TwinMind itself holds
+   * the mic. Optional — platforms / test fakes may omit it, in which case
+   * auto-stop is disabled (callers treat a missing impl as "can't determine").
+   */
+  listCaptureSources?(): MicCaptureSource[] | null;
 }

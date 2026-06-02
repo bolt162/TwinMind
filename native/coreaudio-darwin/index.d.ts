@@ -124,3 +124,16 @@ export interface InputCaptureSource {
   readonly name: string | null;
 }
 export declare function inputCaptureSource(): InputCaptureSource | null;
+
+/**
+ * Every process currently capturing the default-input mic (macOS 14.2+ Core
+ * Audio process objects). Returns an array of sources, or `null` when the API
+ * is unavailable / the query failed / audio-capture isn't granted. The
+ * distinction matters to callers: `[]` = "API works, nobody capturing";
+ * `null` = "can't determine". Synchronous, side-effect-free, never throws.
+ *
+ * Used by the meeting auto-stop watcher to detect when the SPECIFIC detected
+ * meeting app releases the mic — the device-level "running somewhere" flag
+ * can't tell, since TwinMind's own capture keeps it `true`.
+ */
+export declare function inputCaptureSources(): InputCaptureSource[] | null;

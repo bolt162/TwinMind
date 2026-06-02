@@ -307,6 +307,30 @@ function inputCaptureSource() {
   }
 }
 
+/**
+ * Identify EVERY process currently capturing the default-input mic. Returns an
+ * array of { pid, bundleId, name }, or `null` when the underlying Core Audio
+ * process-object API is unavailable (macOS < 14.2), the query failed, or
+ * audio-capture isn't granted. The null-vs-`[]` distinction matters: `[]` means
+ * "API works, nobody is capturing"; `null` means "can't determine". The meeting
+ * auto-stop watcher relies on this to avoid stopping a meeting on a machine
+ * where it can't actually observe the source. Synchronous, never throws.
+ */
+function inputCaptureSources() {
+  if (typeof native.inputCaptureSources !== 'function') return null;
+  try {
+    const v = native.inputCaptureSources();
+    if (!Array.isArray(v)) return null;
+    return v.map((s) => ({
+      pid: s && typeof s.pid === 'number' ? s.pid : null,
+      bundleId: s && typeof s.bundleId === 'string' ? s.bundleId : null,
+      name: s && typeof s.name === 'string' ? s.name : null,
+    }));
+  } catch (_) {
+    return null;
+  }
+}
+
 module.exports = {
   micCapture,
   micMonitor,
@@ -318,4 +342,5 @@ module.exports = {
   audioCapturePreflight,
   audioCaptureRequest,
   inputCaptureSource,
+  inputCaptureSources,
 };

@@ -49,6 +49,9 @@ export interface MeetingDetectedEvent {
   readonly sourceName: string | null;
   /** App bundle id of the capturing app; null if unresolved. */
   readonly sourceBundleId: string | null;
+  /** Pid of the capturing app; null if unresolved. Used as a secondary match
+   *  signal by the meeting auto-stop watcher (bundle id is primary). */
+  readonly sourcePid: number | null;
 }
 
 export type MeetingPromptOutcome = 'accepted' | 'dismissed' | 'timed_out';
@@ -251,6 +254,7 @@ export class MeetingDetectionService {
       qualifiedAt: this.micStartedAt,
       sourceName: source?.name ?? null,
       sourceBundleId: source?.bundleId ?? null,
+      sourcePid: source?.pid ?? null,
     } satisfies MeetingDetectedEvent);
     this.logger.info('meeting detected', {
       promptId,

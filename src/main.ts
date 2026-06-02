@@ -57,6 +57,8 @@ import { NotificationCenter } from './main/NotificationCenter';
 import { TranscriptionUx } from './main/TranscriptionUx';
 import { TrayManager } from './main/Tray';
 import { PowerMonitorAdapter } from '@core/audio/PowerMonitorAdapter';
+import { MeetingAutoStopController } from '@core/meeting/MeetingAutoStopController';
+import { SystemClock } from '@core/util/Clock';
 import { HotkeyGestureRecognizer } from '@core/hotkey/HotkeyGestureRecognizer';
 import { DarwinSecureStorage } from '@platform/darwin/DarwinSecureStorage';
 import { DarwinPermissionService } from '@platform/darwin/DarwinPermissionService';
@@ -200,6 +202,13 @@ app.on('second-instance', (_event, argv) => {
 let shell: Shell | null = null;
 let composed: ComposedApp | null = null;
 let composedBindings: ComposedBindings | null = null;
+/**
+ * Detected meeting source (app bundle id + pid) keyed by promptId, stashed when
+ * a meeting is detected so the MEETING_ACCEPT handler — which only receives the
+ * promptId — can arm the auto-stop watcher against the right app. Entries are
+ * consumed on accept and pruned on dismiss / auto-dismiss so the map can't grow.
+ */
+const detectedSourceByPrompt = new Map<string, { bundleId: string | null; pid: number | null }>();
 let mainWindow: BrowserWindow | null = null;
 let hud: FloatingHudWindow | null = null;
 let notifyWindow: NotificationWindow | null = null;
@@ -325,6 +334,9 @@ interface ComposedBindings {
   readonly uploadQueueDispose: () => void;
   /** Removes the orchestrator's chunk_persisted listener that drains the HUD. */
   readonly chunkPersistedDispose: () => void;
+  /** Auto-stops a detection-initiated meeting when the detected app's mic use
+   *  ends. Armed from the meeting-detection accept paths; disarmed on detach. */
+  readonly meetingAutoStop: MeetingAutoStopController;
 }
 
 // ─── BrowserWindow helpers (unchanged behavior) ─────────────────────────────
@@ -1066,18 +1078,33 @@ function wireIpc(b: IpcBridgeMain): void {
   b.handle(REQUEST.MEETING_ACCEPT, ({ promptId }) => {
     const c = requireComposed();
     notificationCenter?.removeMeetingByPromptId(promptId);
+    // Recover (and consume) the detected source stashed when this prompt fired,
+    // so we can arm the auto-stop watcher against the right app below.
+    const detected = detectedSourceByPrompt.get(promptId) ?? null;
+    detectedSourceByPrompt.delete(promptId);
     c.meetingDetection?.recordOutcome(promptId, 'accepted');
     c.analytics.track('meeting_notification_outcome', { action: 'accepted' });
     // Mic-permission gate, same as every other start path. If it's not
     // granted, ensureMicGrantedOrBanner pushes the HUD banner and we bail.
     if (!ensureMicGrantedOrBanner('meeting')) return {};
-    c.orchestrator.startMeeting();
+    const sessionId = c.orchestrator.startMeeting();
+    // Detection-initiated → arm auto-stop so the meeting ends when the detected
+    // app releases the mic. Only when we know which app it was (bundle id);
+    // otherwise the meeting runs until a manual/cap stop, as before.
+    if (detected?.bundleId) {
+      composedBindings?.meetingAutoStop.arm({
+        sessionId,
+        bundleId: detected.bundleId,
+        pid: detected.pid,
+      });
+    }
     hud?.revealOnActiveDisplay();
     return {};
   });
   b.handle(REQUEST.MEETING_DISMISS, ({ promptId, reason }) => {
     const c = requireComposed();
     notificationCenter?.removeMeetingByPromptId(promptId);
+    detectedSourceByPrompt.delete(promptId);
     c.meetingDetection?.recordOutcome(promptId, reason);
     c.analytics.track('meeting_notification_outcome', { action: reason });
     return {};
@@ -1488,6 +1515,25 @@ function reconcileGlobeTap(): void {
 // ─── Compose-bindings lifecycle ─────────────────────────────────────────────
 
 function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
+  // ─── Meeting auto-stop watcher ───────────────────────────────────────────
+  // Armed from the detection accept paths (Capture Notes button + silent
+  // autoStart); stops the meeting once the detected app releases the mic. Reads
+  // the process-level capture list from the activity monitor — the device-level
+  // signal can't help here because our own audio-process keeps the mic "running
+  // somewhere". No-op (never arms) when micActivity / listCaptureSources is
+  // absent (non-darwin, older macOS, addon missing).
+  const meetingAutoStop = new MeetingAutoStopController({
+    listCaptureSources: () => c.platform.micActivity?.listCaptureSources?.() ?? null,
+    onMeetingEnded: (sessionId) => {
+      if (c.orchestrator.currentSessionId === sessionId) {
+        c.orchestrator.stop('meeting_ended_external');
+      }
+    },
+    clock: SystemClock,
+    pollIntervalMs: 3_000,
+    logger: c.logger,
+  });
+
   // ─── TranscriptionUx ─────────────────────────────────────────────────────
   const transcriptionUx = new TranscriptionUx({
     store: c.jobStore,
@@ -1686,12 +1732,22 @@ function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
   if (c.meetingDetection) {
     c.meetingDetection.onMeetingDetected((evt) => {
       const cfg = c.settings.load().settings;
+      // Stash the detected source so the accept path (autoStart below, or a
+      // later MEETING_ACCEPT) can arm the auto-stop watcher against this app.
+      detectedSourceByPrompt.set(evt.promptId, {
+        bundleId: evt.sourceBundleId,
+        pid: evt.sourcePid,
+      });
       // autoStart path: skip the notification, start recording silently.
       // Tracked via the existing outcome event, NOT 'meeting_notification_shown'
       // (which would lie — no notification was ever shown).
       if (cfg.meetingDetection.autoStart) {
         if (!ensureMicGrantedOrBanner('meeting')) return;
-        c.orchestrator.startMeeting();
+        const sessionId = c.orchestrator.startMeeting();
+        detectedSourceByPrompt.delete(evt.promptId);
+        if (evt.sourceBundleId) {
+          meetingAutoStop.arm({ sessionId, bundleId: evt.sourceBundleId, pid: evt.sourcePid });
+        }
         c.meetingDetection?.recordOutcome(evt.promptId, 'accepted');
         c.analytics.track('meeting_notification_outcome', { action: 'accepted' });
         hud?.revealOnActiveDisplay();
@@ -1715,6 +1771,7 @@ function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
         {
           autoDismissMs: MEETING_DETECTION_AUTO_DISMISS_MS,
           onAutoDismiss: () => {
+            detectedSourceByPrompt.delete(evt.promptId);
             c.meetingDetection?.recordOutcome(evt.promptId, 'timed_out');
             c.analytics.track('meeting_notification_outcome', { action: 'timed_out' });
           },
@@ -1969,6 +2026,10 @@ function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
     if (prevSnap?.sessionId && snap.sessionId === null) {
       transcriptionUx.onRecordingStopped(prevSnap.sessionId, prevSnap.elapsedMs);
     }
+    // Keep the auto-stop watcher in lockstep with the live session: pauses it on
+    // sleep/device-loss (sessionId → null), resumes it when the SAME session
+    // returns, and clears it when a different recording takes over.
+    meetingAutoStop.notifyActiveSession(snap.sessionId);
     prevSnap = { sessionId: snap.sessionId, elapsedMs: snap.elapsedMs };
   };
   c.orchestrator.on('state_changed', stateListener);
@@ -1999,6 +2060,7 @@ function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
       void onChunkFailedPermanent;
     },
     chunkPersistedDispose,
+    meetingAutoStop,
   };
 }
 
@@ -2015,6 +2077,10 @@ function detachComposedBindings(b: ComposedBindings): void {
   b.orchestratorStateDispose();
   b.uploadQueueDispose();
   b.chunkPersistedDispose();
+  // Tear down the auto-stop timer + target so it can't fire against a new user's
+  // session, and drop any stashed detected-source entries from the old user.
+  b.meetingAutoStop.dispose();
+  detectedSourceByPrompt.clear();
 }
 
 /**

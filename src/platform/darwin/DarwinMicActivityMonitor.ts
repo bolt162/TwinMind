@@ -21,6 +21,7 @@ interface NativeMicMonitor {
 interface NativeAddon {
   micMonitor: () => NativeMicMonitor;
   inputCaptureSource?: () => MicCaptureSource | null;
+  inputCaptureSources?: () => MicCaptureSource[] | null;
 }
 
 export class DarwinMicActivityMonitor implements IMicActivityMonitor {
@@ -55,6 +56,21 @@ export class DarwinMicActivityMonitor implements IMicActivityMonitor {
     if (typeof this.native.inputCaptureSource !== 'function') return null;
     try {
       return this.native.inputCaptureSource();
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Every process currently capturing the mic; `null` if the list can't be
+   * determined (older macOS, not granted, query failed), `[]` if nobody is
+   * capturing. Forwards to the addon's `inputCaptureSources`, which already
+   * normalizes the shape and preserves the null-vs-`[]` distinction.
+   */
+  listCaptureSources(): MicCaptureSource[] | null {
+    if (typeof this.native.inputCaptureSources !== 'function') return null;
+    try {
+      return this.native.inputCaptureSources();
     } catch {
       return null;
     }

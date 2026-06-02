@@ -1,9 +1,14 @@
-// InputCaptureSource.mm — which process is currently capturing the mic.
+// InputCaptureSource.mm — which process(es) are currently capturing the mic.
 //
 // The mic-activity monitor (MicMonitor.mm) only knows the default-input device
 // is in use *somewhere* (kAudioDevicePropertyDeviceIsRunningSomewhere) — it has
-// no process attribution. To label the meeting-detection notification
-// ("Recording detected on Zoom / Chrome / …") we need the capturing app.
+// no process attribution. Two consumers need per-process detail:
+//   * inputCaptureSource()  — the single best candidate, to label the
+//     meeting-detection notification ("Recording detected on Zoom / Chrome").
+//   * inputCaptureSources() — the full list, so the meeting auto-stop watcher
+//     can tell when the SPECIFIC detected app releases the mic even while
+//     TwinMind itself is still capturing (the device-level flag can't, since
+//     our own audio-process keeps it `true`). See MeetingAutoStopController.
 //
 // macOS 14.2+ exposes Core Audio *process objects* — one AudioObjectID per
 // process doing audio — with public properties for PID, bundle id, and whether
@@ -20,10 +25,10 @@
 //   * Native apps (Zoom = us.zoom.xos) capture in their main process and show
 //     up as a regular Dock app — preferred when present.
 //
-// Ranking: regular Dock app > menu-bar accessory > anything else with a bundle
-// id. Returns the best non-denylisted candidate, or null (older macOS, no
-// audio-capture grant, only daemons capturing) → renderer shows a generic
-// "Recording detected".
+// Ranking (for the single-best picker): regular Dock app > menu-bar accessory >
+// anything else with a bundle id. Returns the best non-denylisted candidate, or
+// null (older macOS, no audio-capture grant, only daemons capturing) → renderer
+// shows a generic "Recording detected".
 
 #include <napi.h>
 #import <CoreAudio/CoreAudio.h>
@@ -69,12 +74,13 @@ struct Candidate {
   int score = 0;         // higher = more likely the real meeting app
 };
 
-}  // namespace
-
-// inputCaptureSource() — returns { pid, bundleId, name } for the most likely
-// meeting app currently capturing the mic, or null. Never throws.
-static Napi::Value InputCaptureSource(const Napi::CallbackInfo &info) {
-  Napi::Env env = info.Env();
+// Enumerate every non-self, non-denylisted process currently capturing input.
+// Returns false when the Core Audio process-object API is unavailable (macOS
+// < 14.2) or the query failed outright — the caller MUST treat that as "can't
+// determine" (distinct from "supported but nobody capturing", which is an empty
+// `out`). On true, `out` holds zero or more candidates.
+bool CollectCaptureCandidates(std::vector<Candidate> &out) {
+  out.clear();
   if (@available(macOS 14.2, *)) {
     @try {
       AudioObjectPropertyAddress listAddr = {
@@ -84,20 +90,18 @@ static Napi::Value InputCaptureSource(const Napi::CallbackInfo &info) {
       };
       UInt32 dataSize = 0;
       if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &listAddr, 0, NULL,
-                                         &dataSize) != noErr ||
-          dataSize == 0) {
-        return env.Null();
+                                         &dataSize) != noErr) {
+        return false;
       }
+      if (dataSize == 0) return true;  // API works; nobody capturing.
       const UInt32 count = dataSize / sizeof(AudioObjectID);
       std::vector<AudioObjectID> objs(count);
       if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &listAddr, 0, NULL, &dataSize,
                                      objs.data()) != noErr) {
-        return env.Null();
+        return false;
       }
 
       const pid_t selfPid = getpid();
-      Candidate best;
-      bool haveBest = false;
 
       for (AudioObjectID obj : objs) {
         // Is this process capturing input right now?
@@ -111,7 +115,11 @@ static Napi::Value InputCaptureSource(const Napi::CallbackInfo &info) {
         if (AudioObjectGetPropertyData(obj, &runAddr, 0, NULL, &sz, &running) != noErr) continue;
         if (!running) continue;
 
-        // PID — skip ourselves.
+        // PID — skip ourselves (the main process). NOTE: TwinMind's actual mic
+        // capture runs in a separate audio utility-process, so it is NOT
+        // filtered here. That's fine for the auto-stop membership test (we match
+        // the detected app's bundle id, never ours), and for the single-best
+        // picker our own helper just becomes one more ranked candidate.
         AudioObjectPropertyAddress pidAddr = {
             kAudioProcessPropertyPID,
             kAudioObjectPropertyScopeGlobal,
@@ -175,28 +183,60 @@ static Napi::Value InputCaptureSource(const Napi::CallbackInfo &info) {
           else if (app.activationPolicy == NSApplicationActivationPolicyAccessory) score = 2;
         }
 
-        if (!haveBest || score > best.score) {
-          best = Candidate{pid, parentBundle, name, score};
-          haveBest = true;
-        }
+        out.push_back(Candidate{pid, parentBundle, name, score});
       }
-
-      if (!haveBest) return env.Null();
-
-      Napi::Object out = Napi::Object::New(env);
-      out.Set("pid", Napi::Number::New(env, best.pid));
-      out.Set("bundleId",
-              best.bundleId.empty() ? env.Null() : Napi::Value(Napi::String::New(env, best.bundleId)));
-      out.Set("name", best.name.empty() ? env.Null() : Napi::Value(Napi::String::New(env, best.name)));
-      return out;
+      return true;
     } @catch (NSException *e) {
-      return env.Null();
+      return false;
     }
   }
-  return env.Null();
+  return false;  // < macOS 14.2: process-object API unavailable.
+}
+
+// Build the JS { pid, bundleId, name } object for one candidate.
+Napi::Object CandidateToObject(Napi::Env env, const Candidate &c) {
+  Napi::Object out = Napi::Object::New(env);
+  out.Set("pid", Napi::Number::New(env, c.pid));
+  out.Set("bundleId",
+          c.bundleId.empty() ? env.Null() : Napi::Value(Napi::String::New(env, c.bundleId)));
+  out.Set("name", c.name.empty() ? env.Null() : Napi::Value(Napi::String::New(env, c.name)));
+  return out;
+}
+
+}  // namespace
+
+// inputCaptureSource() — returns { pid, bundleId, name } for the most likely
+// meeting app currently capturing the mic, or null. Never throws.
+static Napi::Value InputCaptureSource(const Napi::CallbackInfo &info) {
+  Napi::Env env = info.Env();
+  std::vector<Candidate> candidates;
+  if (!CollectCaptureCandidates(candidates) || candidates.empty()) return env.Null();
+  const Candidate *best = &candidates[0];
+  for (const Candidate &c : candidates) {
+    if (c.score > best->score) best = &c;
+  }
+  return CandidateToObject(env, *best);
+}
+
+// inputCaptureSources() — returns an array of { pid, bundleId, name } for ALL
+// non-self, non-denylisted processes currently capturing input. Returns null
+// (NOT an empty array) when the underlying API is unavailable / query failed,
+// so callers can distinguish "can't determine" from "nobody capturing" ([]).
+// Never throws.
+static Napi::Value InputCaptureSources(const Napi::CallbackInfo &info) {
+  Napi::Env env = info.Env();
+  std::vector<Candidate> candidates;
+  if (!CollectCaptureCandidates(candidates)) return env.Null();
+  Napi::Array out = Napi::Array::New(env, candidates.size());
+  uint32_t i = 0;
+  for (const Candidate &c : candidates) {
+    out.Set(i++, CandidateToObject(env, c));
+  }
+  return out;
 }
 
 Napi::Object InitInputCaptureSource(Napi::Env env, Napi::Object exports) {
   exports.Set("inputCaptureSource", Napi::Function::New(env, InputCaptureSource));
+  exports.Set("inputCaptureSources", Napi::Function::New(env, InputCaptureSources));
   return exports;
 }
