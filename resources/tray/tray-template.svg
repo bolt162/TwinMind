@@ -1,0 +1,28 @@
+<!--
+  tray-template.svg — menu-bar (tray) icon SOURCE for macOS template rendering.
+
+  Derived from tray.svg (the colored brand mark). A macOS template image uses
+  ONLY the alpha channel: macOS tints the whole silhouette to match the menu
+  bar (black on a light bar, white on a dark bar), so colour here is irrelevant
+  and everything is painted flat black. The "i" (dot + body) is KNOCKED OUT of
+  the circle via a mask, so it reads as a transparent hole in the tinted disc.
+
+  The geometry is scaled to 90% and re-centred (translate 1.6 = 16*(1-0.9)) to
+  leave ~10% margin so the disc doesn't crowd adjacent menu-bar items.
+
+  Regenerate the committed PNGs after editing: `node scripts/build-tray-icon.cjs`
+-->
+<svg width="32" height="32" viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <mask id="cut" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
+      <g transform="translate(1.6,1.6) scale(0.9)">
+        <!-- circle: visible -->
+        <path d="M0 16C0 7.16344 7.16344 0 16 0V0C24.8366 0 32 7.16344 32 16V16C32 24.8366 24.8366 32 16 32V32C7.16344 32 0 24.8366 0 16V16Z" fill="white"/>
+        <!-- "i" body + dot: knocked out (transparent hole) -->
+        <path d="M12.4755 20.2913C12.6704 18.5199 14.2131 17.1761 16.052 17.1761C17.8798 17.1761 19.4172 18.5041 19.6255 20.2633L20.9564 34.2623H11.2942L12.4755 20.2913Z" fill="black"/>
+        <path d="M16.1574 15.1908C18.3976 15.1908 20.2137 13.4757 20.2137 11.3601C20.2137 9.24438 18.3976 7.5293 16.1574 7.5293C13.9175 7.5293 12.1016 9.24438 12.1016 11.3601C12.1016 13.4757 13.9175 15.1908 16.1574 15.1908Z" fill="black"/>
+      </g>
+    </mask>
+  </defs>
+  <rect x="0" y="0" width="32" height="32" fill="black" mask="url(#cut)"/>
+</svg>
