@@ -32,7 +32,11 @@ function buildClient(responses: Array<{ status: number; body: unknown; headers?:
   };
 
   const client = new TwinMindSummaryClient({
-    config: { summaryUrl: 'https://api.example/api/v2/summary', vercelProtectionBypass: 'bypass' },
+    config: {
+      summaryUrl: 'https://api.example/api/v2/summary',
+      backendUrl: 'https://api.example',
+      vercelProtectionBypass: 'bypass',
+    },
     auth,
     fetchImpl,
   });
@@ -165,7 +169,11 @@ describe('TwinMindSummaryClient — error mapping', () => {
 
   it('maps a fetch throw to network', async () => {
     const client = new TwinMindSummaryClient({
-      config: { summaryUrl: 'https://api.example/api/v2/summary', vercelProtectionBypass: 'bypass' },
+      config: {
+        summaryUrl: 'https://api.example/api/v2/summary',
+        backendUrl: 'https://api.example',
+        vercelProtectionBypass: 'bypass',
+      },
       auth: { getAccessToken: async () => 'TOK', refreshAccessToken: async () => 'TOK' },
       fetchImpl: async () => {
         const e = new Error('connect ECONNREFUSED');
@@ -202,5 +210,67 @@ describe('TwinMindSummaryClient — error mapping', () => {
       expect((err as SummaryError).kind).toBe('unknown');
       expect((err as SummaryError).message).toMatch(/summary_id/);
     }
+  });
+});
+
+describe('TwinMindSummaryClient — deleteSummary', () => {
+  it('POSTs { meeting_id } to /api/v1/delete_summary with bearer + bypass headers', async () => {
+    const { client, calls } = buildClient([{ status: 200, body: { ok: true } }]);
+    await client.deleteSummary('session-1');
+    expect(calls[0]?.url).toBe('https://api.example/api/v1/delete_summary');
+    expect(JSON.parse(calls[0]!.body)).toEqual({ meeting_id: 'session-1' });
+    expect(calls[0]?.auth).toBe('Bearer TOK_1');
+    const headers = new Headers(calls[0]?.init?.headers as HeadersInit | undefined);
+    expect(headers.get('x-vercel-protection-bypass')).toBe('bypass');
+  });
+
+  it('resolves on 200', async () => {
+    const { client } = buildClient([{ status: 200, body: '' }]);
+    await expect(client.deleteSummary('session-1')).resolves.toBeUndefined();
+  });
+
+  it('treats 404 (unknown / already deleted) as success', async () => {
+    const { client, calls } = buildClient([{ status: 404, body: 'not found' }]);
+    await expect(client.deleteSummary('gone')).resolves.toBeUndefined();
+    expect(calls).toHaveLength(1);
+  });
+
+  it('on 401, refreshes once and retries; second call succeeds', async () => {
+    const { client, calls, getRefreshCount } = buildClient([
+      { status: 401, body: 'expired' },
+      { status: 200, body: '' },
+    ]);
+    await client.deleteSummary('session-1');
+    expect(getRefreshCount()).toBe(1);
+    expect(calls[0]?.auth).toBe('Bearer TOK_1');
+    expect(calls[1]?.auth).toBe('Bearer TOK_2');
+  });
+
+  it('throws SummaryError(server_5xx) on a 500', async () => {
+    const { client } = buildClient([{ status: 500, body: 'boom' }]);
+    await expect(client.deleteSummary('session-1')).rejects.toMatchObject({
+      name: 'SummaryError',
+      kind: 'server_5xx',
+    });
+  });
+
+  it('maps a fetch throw to network', async () => {
+    const client = new TwinMindSummaryClient({
+      config: {
+        summaryUrl: 'https://api.example/api/v2/summary',
+        backendUrl: 'https://api.example',
+        vercelProtectionBypass: 'bypass',
+      },
+      auth: { getAccessToken: async () => 'TOK', refreshAccessToken: async () => 'TOK' },
+      fetchImpl: async () => {
+        const e = new Error('connect ECONNREFUSED');
+        e.name = 'FetchError';
+        throw e;
+      },
+    });
+    await expect(client.deleteSummary('session-1')).rejects.toMatchObject({
+      name: 'SummaryError',
+      kind: 'network',
+    });
   });
 });

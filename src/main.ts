@@ -476,14 +476,14 @@ function buildPlatformServices(): PlatformServices {
 
 function createMainWindow(): BrowserWindow {
   const win = new BrowserWindow({
-    width: 480,
-    height: 720,
+    width: 540,
+    height: 810,
     // Lock the launch dimensions as the minimum — users can grow the window
-    // but can't shrink past 480×720. Below that the tile/detail layouts get
+    // but can't shrink past 540×810. Below that the tile/detail layouts get
     // visually cramped (long titles spill, transcript timestamp + text crowd
     // each other). Larger is fine; smaller is forbidden by the OS resize handles.
-    minWidth: 480,
-    minHeight: 720,
+    minWidth: 540,
+    minHeight: 810,
     show: false,
     backgroundColor: '#09090b',
     webPreferences: {
@@ -822,9 +822,61 @@ function wireIpc(b: IpcBridgeMain): void {
       transcripts: r.transcripts,
     };
   });
-  b.handle(REQUEST.SESSION_DELETE, ({ sessionId }) => {
-    requireComposed().jobStore.deleteSession(sessionId);
-    return {};
+  b.handle(REQUEST.SESSION_DELETE, async ({ sessionId }) => {
+    const c = requireComposed();
+    const session = c.jobStore.getSession(sessionId);
+    // Unknown id — already gone. Idempotent success.
+    if (!session) return { status: 'ok' as const };
+
+    // Quiescence gate: never delete a session that's still being produced or
+    // processed. Deleting the live recording would strand the audio-process;
+    // deleting while chunks are uploading or a summary is pending risks the
+    // backend resurrecting the meeting right after we delete it (an in-flight
+    // /transcribe or /summary POST landing post-delete). The renderer turns
+    // 'busy' into a "still processing — try again" prompt.
+    const isLive =
+      session.status === 'active' || c.orchestrator.currentSessionId === sessionId;
+    const summaryPending = session.summary_status === 'pending';
+    const hasInFlight = c.jobStore.sessionHasInFlightChunks(sessionId);
+    if (isLive || summaryPending || hasInFlight) {
+      c.logger.info('session delete deferred (busy)', {
+        sessionId,
+        status: session.status,
+        summaryStatus: session.summary_status,
+      });
+      return { status: 'busy' as const };
+    }
+
+    // Meetings with a backend footprint must be removed from the backend
+    // FIRST; only delete locally if that succeeds, so the two stay consistent.
+    // Dictations and purely-local meetings (all VAD-skipped — no real-provider
+    // transcript, never summarized) have no backend record, so we skip the
+    // call rather than risk a spurious failure on an unknown meeting_id.
+    const hasBackendFootprint =
+      c.jobStore.sessionHasBackendTranscript(sessionId) || session.summary_status !== null;
+    if (session.mode === 'meeting' && hasBackendFootprint) {
+      try {
+        await c.summaryClient.deleteSummary(sessionId);
+      } catch (err) {
+        c.logger.warn('delete_summary failed; leaving local row intact', {
+          sessionId,
+          message: err instanceof Error ? err.message : String(err),
+        });
+        return { status: 'backend_failed' as const };
+      }
+    }
+
+    // A paused session may carry a pending resume snapshot in the orchestrator;
+    // drop it so a later wake / device-reconnect can't resume a deleted session.
+    if (
+      session.status === 'paused_by_sleep' ||
+      session.status === 'paused_by_device_loss'
+    ) {
+      c.orchestrator.forgetPausedSession(sessionId);
+    }
+
+    c.jobStore.deleteSession(sessionId);
+    return { status: 'ok' as const };
   });
   b.handle(REQUEST.SESSION_UPDATE_TITLE, ({ sessionId, title }) => {
     const cleaned = title === null ? null : title.trim() === '' ? null : title.trim();

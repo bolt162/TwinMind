@@ -314,6 +314,25 @@ export class JobStore {
   }
 
   /**
+   * True iff the session has at least one transcript produced by a real ASR
+   * provider — i.e. any transcript whose `provider` is NOT `local_vad`. This
+   * is the "does the backend know about this meeting?" signal: a non-VAD
+   * transcript row only ever exists after a successful `/transcribe` POST,
+   * which is what registers the meeting_id on the backend. A meeting whose
+   * chunks were all VAD-skipped (provider=`local_vad`, text='') has no backend
+   * footprint, so the delete flow can skip the `delete_summary` call for it.
+   *
+   * Note this is intentionally broader than `sessionHasTranscribedText`: a
+   * chunk the backend transcribed to empty text still counts here (the POST
+   * happened), so we never strand a backend record by under-detecting.
+   */
+  sessionHasBackendTranscript(sessionId: string): boolean {
+    return (
+      (this.stmts.sessionHasBackendTranscript.get({ session_id: sessionId }) as { n: number }).n > 0
+    );
+  }
+
+  /**
    * True iff the session has any chunks in non-terminal states
    * (captured / uploading / failed_retry). We use this to defer the
    * summary call when transcripts are still landing — otherwise we'd
@@ -1098,6 +1117,13 @@ export class JobStore {
         FROM chunks
         WHERE session_id = @session_id
           AND state IN ('captured', 'uploading', 'failed_retry')
+      `),
+      sessionHasBackendTranscript: this.db.prepare(`
+        SELECT COUNT(*) AS n
+        FROM chunks c
+        JOIN transcripts t ON t.chunk_id = c.id
+        WHERE c.session_id = @session_id
+          AND t.provider != 'local_vad'
       `),
 
       // ── chunks ──

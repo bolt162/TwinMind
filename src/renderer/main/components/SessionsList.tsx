@@ -13,7 +13,23 @@ import { useSessions, type SessionListItem } from '../hooks/useSessions';
 import { SessionDetail } from './SessionDetail';
 import { SummaryButton } from './SummaryButton';
 import { CopyMeetingTranscriptListButton } from './CopyMeetingTranscriptListButton';
+import { AlertModal } from './AlertModal';
 import { cn } from './cn';
+
+/**
+ * Delete-flow state machine for the in-app modal:
+ *   confirm        → asking the user to confirm (Delete / Cancel)
+ *   deleting       → IPC in flight (spinner; close blocked)
+ *   busy           → session still recording / processing (Dismiss only)
+ *   backend_failed → backend delete failed, local row kept (Retry / Dismiss)
+ * `label` is the human name shown in the confirm/error copy; backend_failed
+ * also carries `sessionId` so Retry can re-issue the delete.
+ */
+type DeleteFlow =
+  | { kind: 'confirm'; sessionId: string; label: string }
+  | { kind: 'deleting'; label: string }
+  | { kind: 'busy' }
+  | { kind: 'backend_failed'; sessionId: string; label: string };
 
 interface SessionsListProps {
   readonly mode: 'dictation' | 'meeting';
@@ -22,6 +38,32 @@ interface SessionsListProps {
 export function SessionsList({ mode }: SessionsListProps) {
   const { sessions, loading, reload, remove, retryFailed } = useSessions();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [deleteFlow, setDeleteFlow] = useState<DeleteFlow | null>(null);
+
+  // Open the in-app confirm modal (replaces the old window.confirm).
+  const requestDelete = (session: SessionListItem) => {
+    setDeleteFlow({
+      kind: 'confirm',
+      sessionId: session.id,
+      label: session.title ?? session.mode,
+    });
+  };
+
+  // Run the delete: show the spinner, fire the IPC, then branch on the result.
+  // On 'ok' main has removed the row and remove() refreshed the list, so we
+  // just close. 'busy' / 'backend_failed' swap to the matching dialog. Shared
+  // by the initial confirm and the backend_failed Retry button.
+  const runDelete = async (sessionId: string, label: string) => {
+    setDeleteFlow({ kind: 'deleting', label });
+    const status = await remove(sessionId);
+    if (status === 'ok') {
+      setDeleteFlow(null);
+    } else if (status === 'busy') {
+      setDeleteFlow({ kind: 'busy' });
+    } else {
+      setDeleteFlow({ kind: 'backend_failed', sessionId, label });
+    }
+  };
 
   if (selectedId) {
     // Reload on Back so any title edit (or future per-session mutation) made
@@ -57,17 +99,37 @@ export function SessionsList({ mode }: SessionsListProps) {
   }
 
   return (
-    <ul className="space-y-1.5">
-      {filtered.map((s) => (
-        <SessionRow
-          key={s.id}
-          session={s}
-          onOpen={() => setSelectedId(s.id)}
-          onDelete={() => remove(s.id)}
-          onRetry={() => retryFailed(s.id)}
+    <>
+      <ul className="space-y-1.5">
+        {filtered.map((s) => (
+          <SessionRow
+            key={s.id}
+            session={s}
+            onOpen={() => setSelectedId(s.id)}
+            onDelete={() => requestDelete(s)}
+            onRetry={() => retryFailed(s.id)}
+          />
+        ))}
+      </ul>
+      {deleteFlow && (
+        <AlertModal
+          open
+          loading={deleteFlow.kind === 'deleting'}
+          title={deleteModalCopy(deleteFlow, mode).title}
+          message={deleteModalCopy(deleteFlow, mode).message}
+          primaryLabel={deleteFlow.kind === 'confirm' ? 'Delete' : 'Retry'}
+          dismissLabel={deleteFlow.kind === 'confirm' ? 'Cancel' : 'Dismiss'}
+          onPrimary={
+            // Both the initial confirm and the backend_failed Retry re-issue the
+            // delete; 'busy' / 'deleting' have no primary action.
+            deleteFlow.kind === 'confirm' || deleteFlow.kind === 'backend_failed'
+              ? () => void runDelete(deleteFlow.sessionId, deleteFlow.label)
+              : undefined
+          }
+          onDismiss={() => setDeleteFlow(null)}
         />
-      ))}
-    </ul>
+      )}
+    </>
   );
 }
 
@@ -189,10 +251,10 @@ function SessionRow({
         <button
           type="button"
           onClick={(e) => {
+            // The confirm + spinner + result handling all live in SessionsList's
+            // delete-flow modal; the row just forwards the intent.
             e.stopPropagation();
-            if (confirm(`Delete "${session.title ?? session.mode}"? Audio and transcripts are removed.`)) {
-              onDelete();
-            }
+            onDelete();
           }}
           className="shrink-0 rounded-md p-1.5 text-zinc-500 opacity-0 transition-opacity hover:bg-zinc-800 hover:text-zinc-200 group-hover:opacity-100"
           aria-label="Delete session"
@@ -233,6 +295,36 @@ function SessionRow({
       )}
     </li>
   );
+}
+
+/** Title + body copy for the delete modal, derived from the flow state. */
+function deleteModalCopy(
+  flow: DeleteFlow,
+  mode: 'dictation' | 'meeting',
+): { title: string; message: string } {
+  const noun = mode === 'meeting' ? 'meeting' : 'dictation';
+  switch (flow.kind) {
+    case 'confirm':
+      return {
+        title: `Delete ${noun}?`,
+        message: `Delete "${flow.label}"? Audio and transcripts are removed.`,
+      };
+    case 'deleting':
+      return {
+        title: `Deleting ${noun}…`,
+        message: `Removing "${flow.label}".`,
+      };
+    case 'busy':
+      return {
+        title: 'Still processing',
+        message: `This ${noun} is still recording or being transcribed. Try deleting it again in a moment.`,
+      };
+    case 'backend_failed':
+      return {
+        title: 'Something went wrong',
+        message: `We couldn't delete "${flow.label}" from the server, so it hasn't been removed. Retry, or dismiss to leave it for now.`,
+      };
+  }
 }
 
 /**

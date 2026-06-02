@@ -613,9 +613,13 @@ function buildSummaryClient(
   const cfgResolution = resolveTwinMindBackendConfig();
   const safeConfig = cfgResolution.ok
     ? cfgResolution.config
-    : { summaryUrl: 'about:blank', vercelProtectionBypass: '' };
+    : { summaryUrl: 'about:blank', backendUrl: 'about:blank', vercelProtectionBypass: '' };
   return new TwinMindSummaryClient({
-    config: { summaryUrl: safeConfig.summaryUrl, vercelProtectionBypass: safeConfig.vercelProtectionBypass },
+    config: {
+      summaryUrl: safeConfig.summaryUrl,
+      backendUrl: safeConfig.backendUrl,
+      vercelProtectionBypass: safeConfig.vercelProtectionBypass,
+    },
     auth: {
       getAccessToken: () => authProvider.getAccessToken(),
       refreshAccessToken: () => authProvider.refreshNow(),

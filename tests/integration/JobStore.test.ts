@@ -359,3 +359,57 @@ describe('JobStore — mic activity + kv', () => {
     expect(store.getKv('groq_api_key_enc')).toBeUndefined();
   });
 });
+
+describe('JobStore — sessionHasBackendTranscript (delete footprint)', () => {
+  /** Insert a chunk and complete it with the given transcript provider/text. */
+  function completeChunk(
+    store: JobStore,
+    over: { id: string; idx: number; provider: string; text: string },
+  ) {
+    store.insertChunk(newChunkInput({ id: over.id, idx: over.idx }));
+    store.recordChunkUploadStart(over.id);
+    store.recordChunkSuccessAndComplete(
+      {
+        chunk_id: over.id,
+        text: over.text,
+        words_json: null,
+        provider: over.provider,
+        model: 'm',
+        language: null,
+        confidence: null,
+      },
+      () => {},
+    );
+  }
+
+  it('is false when every chunk was VAD-skipped (provider=local_vad)', () => {
+    const { store } = setup();
+    store.createSession({ id: 's1', mode: 'meeting', started_at: 0 });
+    completeChunk(store, { id: 'c0', idx: 0, provider: 'local_vad', text: '' });
+    completeChunk(store, { id: 'c1', idx: 1, provider: 'local_vad', text: '' });
+    expect(store.sessionHasBackendTranscript('s1')).toBe(false);
+  });
+
+  it('is true when a real provider transcribed a chunk (even with empty text)', () => {
+    const { store } = setup();
+    store.createSession({ id: 's1', mode: 'meeting', started_at: 0 });
+    // VAD-skipped chunk plus one real upload that came back empty — the POST
+    // happened, so the backend knows this meeting_id.
+    completeChunk(store, { id: 'c0', idx: 0, provider: 'local_vad', text: '' });
+    completeChunk(store, { id: 'c1', idx: 1, provider: 'groq', text: '' });
+    expect(store.sessionHasBackendTranscript('s1')).toBe(true);
+  });
+
+  it('is true when a real provider produced text', () => {
+    const { store } = setup();
+    store.createSession({ id: 's1', mode: 'meeting', started_at: 0 });
+    completeChunk(store, { id: 'c0', idx: 0, provider: 'groq', text: 'hello' });
+    expect(store.sessionHasBackendTranscript('s1')).toBe(true);
+  });
+
+  it('is false for a session with no chunks at all', () => {
+    const { store } = setup();
+    store.createSession({ id: 's1', mode: 'meeting', started_at: 0 });
+    expect(store.sessionHasBackendTranscript('s1')).toBe(false);
+  });
+});

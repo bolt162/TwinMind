@@ -636,6 +636,21 @@ export interface SessionDeleteInput {
   readonly sessionId: string;
 }
 
+/**
+ * Outcome of a delete request.
+ *  - `ok`             — deleted locally (and from the backend if it was a
+ *                       meeting with a backend footprint).
+ *  - `busy`           — the session is still being processed (recording,
+ *                       chunks uploading, or summary pending); nothing was
+ *                       deleted. The renderer asks the user to retry later.
+ *  - `backend_failed` — the backend `delete_summary` call failed; the local
+ *                       row is intentionally left intact so local and backend
+ *                       stay consistent. The renderer offers Retry / Dismiss.
+ */
+export interface SessionDeleteOutput {
+  readonly status: 'ok' | 'busy' | 'backend_failed';
+}
+
 export interface SessionRetryFailedInput {
   readonly sessionId: string;
 }
@@ -875,7 +890,7 @@ export interface RequestPayloads {
   [REQUEST.SETTINGS_SET]: { input: SettingsPayload; output: Empty };
   [REQUEST.SESSION_LIST]: { input: SessionListInput; output: SessionListOutput };
   [REQUEST.SESSION_GET]: { input: SessionGetInput; output: SessionGetOutput };
-  [REQUEST.SESSION_DELETE]: { input: SessionDeleteInput; output: Empty };
+  [REQUEST.SESSION_DELETE]: { input: SessionDeleteInput; output: SessionDeleteOutput };
   [REQUEST.SESSION_UPDATE_TITLE]: {
     input: { sessionId: string; title: string | null };
     output: Empty;

@@ -67,8 +67,12 @@ export function useSessions(limit = 50) {
 
   const remove = useCallback(
     async (sessionId: string) => {
-      await window.electronAPI.sessions.delete({ sessionId });
-      await reload(false);
+      const result = await window.electronAPI.sessions.delete({ sessionId });
+      // Only refresh when the row actually went away. On 'busy' /
+      // 'backend_failed' the session is still present, so we leave the list
+      // untouched and let the caller surface the appropriate dialog.
+      if (result.status === 'ok') await reload(false);
+      return result.status;
     },
     [reload],
   );

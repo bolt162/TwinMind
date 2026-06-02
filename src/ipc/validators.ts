@@ -372,6 +372,9 @@ const sessionGetOutput = sessionListItem.extend({
 });
 
 const sessionDeleteInput = z.object({ sessionId: z.string().min(1).max(64) });
+const sessionDeleteOutput = z.object({
+  status: z.enum(['ok', 'busy', 'backend_failed']),
+});
 const sessionUpdateTitleInput = z.object({
   sessionId: z.string().min(1).max(64),
   // null = clear (UI falls back to "Untitled <mode>"). Capped at 50 chars
@@ -475,7 +478,7 @@ export const RequestSchemas = {
   [REQUEST.SETTINGS_SET]: { input: settingsPayload, output: empty },
   [REQUEST.SESSION_LIST]: { input: sessionListInput, output: sessionListOutput },
   [REQUEST.SESSION_GET]: { input: sessionGetInput, output: sessionGetOutput },
-  [REQUEST.SESSION_DELETE]: { input: sessionDeleteInput, output: empty },
+  [REQUEST.SESSION_DELETE]: { input: sessionDeleteInput, output: sessionDeleteOutput },
   [REQUEST.SESSION_UPDATE_TITLE]: { input: sessionUpdateTitleInput, output: empty },
   [REQUEST.DICTATION_LIST]: { input: dictationListInput, output: dictationListOutput },
   [REQUEST.DIAGNOSTIC_EXPORT_BUNDLE]: { input: empty, output: diagnosticBundleOutput },

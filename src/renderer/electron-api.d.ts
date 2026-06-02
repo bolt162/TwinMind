@@ -60,7 +60,7 @@ declare global {
       readonly sessions: {
         list(input?: { limit?: number }): Promise<RequestPayloads['session.list']['output']>;
         get(input: { sessionId: string }): Promise<RequestPayloads['session.get']['output']>;
-        delete(input: { sessionId: string }): Promise<Record<string, never>>;
+        delete(input: { sessionId: string }): Promise<RequestPayloads['session.delete']['output']>;
         retryFailed(
           input: { sessionId: string },
         ): Promise<RequestPayloads['session.retryFailed']['output']>;
