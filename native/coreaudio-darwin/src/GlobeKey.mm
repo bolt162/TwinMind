@@ -15,9 +15,18 @@
 // Accessibility privilege. Start() reports that as a boolean false to JS so
 // the manager can re-try after the user grants permission (no app restart).
 //
-// Side-effects we keep from the Swift binary:
-//   - Swallow Fn flagsChanged so macOS never sees it (no emoji panel)
-//   - On Fn release, synthesize Esc to dismiss any panel that slipped through
+// Emoji/Globe-panel suppression (how it actually works, confirmed by
+// instrumenting the tap on macOS 26):
+//   When the user taps Fn cleanly (Fn down→up with no other key), macOS
+//   synthesizes a *separate* keyboard event — keyDown/keyUp with virtual
+//   keycode 179 (kVKGlobeAction) — fired AFTER the Fn release. That event is
+//   what performs the configured "Press 🌐 key to:" action (emoji panel /
+//   input-source switch / dictation). Dropping that keycode-179 event in our
+//   session tap suppresses the panel with NO change to AppleFnUsageType.
+//   (The Fn flagsChanged we also swallow is for our own gesture detection; it
+//   is NOT what was popping the panel. A HID-level tap can't see the 179 event
+//   — WindowServer synthesizes it above that layer — which is why this must be
+//   a kCGSessionEventTap.)
 
 #include <napi.h>
 #import <ApplicationServices/ApplicationServices.h>
@@ -27,10 +36,9 @@ namespace {
 
 // Fn key hardware keycode (kVK_Function on macOS).
 constexpr int64_t kVKFunction = 0x3F;
-// Escape key for the dismiss-emoji-panel safety net.
-constexpr int64_t kVKEscape = 0x35;
-// kCGEventNull = 14 is NSSystemDefined, the emoji-panel hotkey route.
-constexpr CGEventType kNSSystemDefined = (CGEventType)14;
+// Synthesized "perform Globe action" keyboard event macOS emits after a clean
+// Fn tap. Dropping its keyDown/keyUp is what suppresses the emoji panel.
+constexpr int64_t kVKGlobeAction = 179;
 
 struct GlobeCtx {
   Napi::ThreadSafeFunction onPress;
@@ -163,18 +171,9 @@ static CGEventRef EventTapCallback(CGEventTapProxy proxy, CGEventType type,
               jsCallback.Call({});
             });
       }
-      // Dismiss any stray emoji panel that slipped through the SYSDEFINED
-      // filter (fast Fn release sometimes wins the race).
-      CGEventRef escDown = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)kVKEscape, true);
-      CGEventRef escUp = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)kVKEscape, false);
-      if (escDown) {
-        CGEventPost(kCGHIDEventTap, escDown);
-        CFRelease(escDown);
-      }
-      if (escUp) {
-        CGEventPost(kCGHIDEventTap, escUp);
-        CFRelease(escUp);
-      }
+      // No synthetic-Esc band-aid: the panel is suppressed at its source by
+      // dropping the keycode-179 Globe-action event below, so nothing slips
+      // through that we'd need to dismiss.
     }
 
     // Drop the Fn flagsChanged so macOS never sees it (otherwise the emoji
@@ -186,18 +185,16 @@ static CGEventRef EventTapCallback(CGEventTapProxy proxy, CGEventType type,
     return event;
   }
 
-  // Block keyDown/keyUp for the Fn key itself.
+  // Block keyDown/keyUp for the Fn key itself AND for the synthesized Globe-
+  // action key (keycode 179). The latter is the event macOS fires right after a
+  // clean Fn tap to open the emoji/symbols panel (or switch input source /
+  // start dictation, per "Press 🌐 key to:"); dropping it here is what
+  // suppresses the panel without touching AppleFnUsageType.
   if (type == kCGEventKeyDown || type == kCGEventKeyUp) {
     int64_t keycode = CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
-    if (keycode == kVKFunction) {
+    if (keycode == kVKFunction || keycode == kVKGlobeAction) {
       return NULL;
     }
-  }
-
-  // While Fn is held, eat NSSystemDefined (the emoji-panel trigger). When
-  // Fn is up these events pass through normally — also used for media keys.
-  if (type == kNSSystemDefined && ctx->fnDown) {
-    return NULL;
   }
 
   return event;
@@ -292,8 +289,7 @@ class GlobeKey : public Napi::ObjectWrap<GlobeKey> {
     ctx_->thread = [[NSThread alloc] initWithBlock:^{
       CGEventMask mask = CGEventMaskBit(kCGEventFlagsChanged) |
                          CGEventMaskBit(kCGEventKeyDown) |
-                         CGEventMaskBit(kCGEventKeyUp) |
-                         CGEventMaskBit(kNSSystemDefined);
+                         CGEventMaskBit(kCGEventKeyUp);
 
       CFMachPortRef tap = CGEventTapCreate(
           kCGSessionEventTap,

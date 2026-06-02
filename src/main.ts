@@ -678,6 +678,9 @@ function wireIpc(b: IpcBridgeMain): void {
     const s = requireShell();
     s.globalDb.setOnboardingCompletedAt(Date.now());
     onboardingComplete = true;
+    // Onboarding just finished: if the chosen (or default) hotkey is Fn, this
+    // is the moment we're allowed to seize the Globe key.
+    reconcileGlobeTap();
     hud?.revealOnActiveDisplay();
     return {};
   });
@@ -764,11 +767,12 @@ function wireIpc(b: IpcBridgeMain): void {
           meetingHotkey: nextMeeting,
           meetingHotkeyUnregister: meetingUnreg,
         };
-        const s = requireShell();
-        syncFnUsage(resolveFnAssignment(nextPrimary, nextMeeting) !== null, {
-          globalDb: s.globalDb,
-          logger: s.logger,
-        });
+        // Start or stop the Globe tap to match the new Fn-ownership: switching
+        // TO an Fn hotkey installs it; switching AWAY frees the Globe key back
+        // to the OS (emoji panel works again everywhere). No AppleFnUsageType
+        // write — suppression is entirely in the tap. If a capture is still
+        // open, reconcileGlobeTap keeps the tap up until HOTKEY_CAPTURE_END.
+        reconcileGlobeTap();
         // If which mode owns Fn flipped, clear any stale gesture state so a
         // pending tap/hold from the old assignment can't fire on the new one.
         const nextFnTarget = resolveFnAssignment(nextPrimary, nextMeeting);
@@ -948,9 +952,15 @@ function wireIpc(b: IpcBridgeMain): void {
   b.handle(REQUEST.HOTKEY_CAPTURE_BEGIN, (_input, ctx) => {
     const sender = ctx?.sender as WebContents | undefined;
     hotkeyCaptureWebContents = sender ?? null;
+    // Ensure the tap is running so the picker can detect Fn (it's invisible to
+    // KeyboardEvent/uiohook). Also suppresses the panel during assignment.
+    reconcileGlobeTap();
     sender?.once('destroyed', () => {
       if (hotkeyCaptureWebContents === sender) {
         hotkeyCaptureWebContents = null;
+        // Picker window vanished without an END — re-evaluate so the tap doesn't
+        // stay stuck on when Fn isn't actually owned.
+        reconcileGlobeTap();
       }
     });
     return {};
@@ -959,6 +969,9 @@ function wireIpc(b: IpcBridgeMain): void {
     const sender = ctx?.sender as WebContents | undefined;
     if (!sender || hotkeyCaptureWebContents === sender) {
       hotkeyCaptureWebContents = null;
+      // Capture closed: drop the tap unless Fn is now owned (e.g. the user kept
+      // a non-Fn hotkey, so the Globe key returns to the OS).
+      reconcileGlobeTap();
     }
     return {};
   });
@@ -1304,56 +1317,21 @@ function loadFnUsageNative(logger: Shell['logger']): {
 }
 
 /**
- * Sync the macOS "Press 🌐 key to:" preference against the active hotkeys.
+ * One-time migration off the legacy AppleFnUsageType mechanism.
  *
- *  - `fnActive=true` (Fn drives dictation OR meeting): record the user's
- *    current value (or a "not-owned" sentinel if it was already 0), then
- *    set 0 so Fn doesn't pop the emoji panel.
- *  - `fnActive=false` (neither mode uses Fn): restore the previously saved
- *    value if we still own the state (OS still at 0). If the user changed
- *    it externally we silently relinquish ownership without overwriting.
+ * Earlier builds set AppleFnUsageType=0 ("Do Nothing") to stop Fn from popping
+ * the emoji/symbols panel, saving the user's prior value in GlobalDb.kv. The
+ * panel is now suppressed entirely inside the Globe CGEventTap (it drops the
+ * synthesized keycode-179 Globe-action event — see GlobeKey.mm), so we never
+ * touch the system preference again: System Settings keeps showing whatever the
+ * user chose, with no machine-wide change.
  *
- * The saved value lives in GlobalDb.kv so a crash / force-kill / mid-
- * session quit still restores on next launch. Machine-scoped because the
- * OS preference is too.
+ * This hands back any value we previously stamped. If the OS still reads 0
+ * (i.e. we still own the state) we restore the saved value; if the user changed
+ * it externally we respect that. Either way the saved record is dropped, so the
+ * migration is a no-op on every subsequent launch. Best-effort and idempotent.
  */
-function syncFnUsage(
-  fnActive: boolean,
-  deps: { globalDb: Shell['globalDb']; logger: Shell['logger'] },
-): void {
-  const fn = loadFnUsageNative(deps.logger);
-  if (!fn) return;
-  const target = fnActive;
-  const cur = fn.get();
-  const saved = deps.globalDb.getFnUsageSaved();
-  if (target) {
-    if (cur === 0) {
-      if (saved === null) deps.globalDb.setFnUsageSaved(FN_USAGE_NOT_OWNED);
-      return;
-    }
-    // `cur` is either a non-zero number or null (key unset → OS behaves as the
-    // emoji default). Only persist a real numeric value; for the unset case
-    // record the not-owned sentinel instead of `String(null)` ("null"), which
-    // later parseInt()s to NaN in restoreFnUsageIfOwned and silently skips the
-    // restore. We still set 0 in both cases so the OS doesn't pop the panel.
-    if (saved === null) {
-      deps.globalDb.setFnUsageSaved(cur === null ? FN_USAGE_NOT_OWNED : String(cur));
-    }
-    const ok = fn.set(0);
-    deps.logger.info('fn-usage-type set to 0 (Do Nothing)', { previous: cur, ok });
-  } else {
-    restoreFnUsageIfOwned(deps);
-  }
-}
-
-/**
- * Restore the saved AppleFnUsageType value if we still own the OS state.
- *
- * Called when no Fn-driven hotkey is active: sign-out, app quit, and the
- * non-Fn branch of `syncFnUsage`. Idempotent — repeated calls
- * after a successful restore are no-ops.
- */
-function restoreFnUsageIfOwned(
+function migrateOffFnUsagePref(
   deps: { globalDb: Shell['globalDb']; logger: Shell['logger'] },
 ): void {
   const saved = deps.globalDb.getFnUsageSaved();
@@ -1363,24 +1341,21 @@ function restoreFnUsageIfOwned(
     return;
   }
   const fn = loadFnUsageNative(deps.logger);
-  if (!fn) {
-    // Can't restore without the native helper — but also can't leave a
-    // stale saved record around forever. Clear it; the worst case is the
-    // OS keeps the value it has, which is exactly what the user would
-    // see if we never wrote it in the first place.
-    deps.globalDb.clearFnUsageSaved();
-    return;
-  }
-  const cur = fn.get();
-  if (cur === 0) {
-    const previous = Number.parseInt(saved, 10);
-    if (!Number.isNaN(previous)) {
-      const ok = fn.set(previous);
-      deps.logger.info('fn-usage-type restored', { restored: previous, ok });
+  if (fn) {
+    const cur = fn.get();
+    if (cur === 0) {
+      const previous = Number.parseInt(saved, 10);
+      if (!Number.isNaN(previous)) {
+        const ok = fn.set(previous);
+        deps.logger.info('fn-usage-type migrated back to user value', {
+          restored: previous,
+          ok,
+        });
+      }
     }
+    // If cur !== 0 the user changed it externally — leave it alone.
   }
-  // If cur !== 0, the user changed the value externally — respect that
-  // and drop our record. Either way, our ownership ends here.
+  // Drop our record regardless: we never own this preference again.
   deps.globalDb.clearFnUsageSaved();
 }
 
@@ -1478,6 +1453,38 @@ function registerMeetingHotkeyIfEligible(
   return registerMeetingHotkey(c, meeting);
 }
 
+/**
+ * Single source of truth for whether the Globe (Fn) CGEventTap should be
+ * installed. The tap seizes the Globe key system-wide (it drops the keycode-179
+ * Globe-action event and the Fn flagsChanged), so we only run it when Fn is
+ * actually in use:
+ *
+ *   active = a hotkey capture is open
+ *            OR (onboarding is complete AND Fn currently owns dictation/meeting)
+ *
+ * The capture clause is required because Fn is invisible to KeyboardEvent and
+ * uiohook — the only way the picker can detect an Fn press is the tap forwarding
+ * it, so the tap must run during capture even before Fn is committed. Outside
+ * capture we never seize Fn unless the user has actually chosen it (and has
+ * finished onboarding), so a brand-new user's Fn — and a non-Fn user's Fn —
+ * keeps working in every other app.
+ *
+ * Idempotent: start()/stop() on the manager are no-ops when already in the
+ * target state, so only a genuine ownership change causes a native start/stop.
+ * Every site that can change one of the inputs (sign-in, wizard-complete,
+ * settings hotkey change, capture begin/end, accessibility re-grant) calls this.
+ */
+function reconcileGlobeTap(): void {
+  const globe = shell?.platform.globeKey;
+  if (!globe) return; // non-darwin / addon missing
+  const fnOwned = composedBindings
+    ? resolveFnAssignment(composedBindings.primaryHotkey, composedBindings.meetingHotkey) !== null
+    : false;
+  const active = hotkeyCaptureWebContents !== null || (onboardingComplete && fnOwned);
+  if (active) globe.start();
+  else globe.stop();
+}
+
 // ─── Compose-bindings lifecycle ─────────────────────────────────────────────
 
 function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
@@ -1548,12 +1555,11 @@ function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
   // Meeting registers via uiohook when concrete, non-Fn, and non-colliding;
   // an Fn-only meeting hotkey is driven by the Globe path below.
   const meetingUnreg = registerMeetingHotkeyIfEligible(c, meeting, primary, c.logger);
-  // The OS "Press 🌐 to:" emoji panel is suppressed whenever Fn drives EITHER
-  // mode (dictation default or a user-assigned Fn meeting hotkey).
-  syncFnUsage(resolveFnAssignment(primary, meeting) !== null, {
-    globalDb: s.globalDb,
-    logger: s.logger,
-  });
+  // The Fn emoji/symbols panel is suppressed in the Globe CGEventTap (drops the
+  // keycode-179 Globe-action event), not via the system preference. Run the
+  // one-time migration that hands back any AppleFnUsageType value older builds
+  // stamped, so users who still show "Do Nothing" get their setting restored.
+  migrateOffFnUsagePref({ globalDb: s.globalDb, logger: s.logger });
 
   // ─── Globe (Fn) key ──────────────────────────────────────────────────────
   // One physical key, routed to whichever mode currently owns Fn. Two gesture
@@ -1604,8 +1610,12 @@ function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
     // Latch the recognizer a press routed to, so the matching release goes to
     // the SAME one even if the assignment flips mid-press.
     let routed: 'dictation' | 'meeting' | null = null;
-    globe.start();
-    globe.onPress(() => {
+    // Don't start here — reconcileGlobeTap() (called by swapComposedTo after
+    // this attach, and on every relevant transition) decides whether the tap
+    // should run based on onboarding + Fn-ownership + capture state. Capture the
+    // unsubscribe handles so detach can remove these closures; otherwise each
+    // sign-in would stack another set of stale handlers on the shared manager.
+    const unsubPress = globe.onPress(() => {
       if (hotkeyCaptureWebContents && bridge) {
         try {
           bridge.broadcast(hotkeyCaptureWebContents, PUSH.HOTKEY_CAPTURE_KEY, {
@@ -1622,7 +1632,7 @@ function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
       if (routed === 'dictation') dictationGesture.press();
       else if (routed === 'meeting') meetingGesture.press();
     });
-    globe.onRelease(() => {
+    const unsubRelease = globe.onRelease(() => {
       if (hotkeyCaptureWebContents && bridge) {
         try {
           bridge.broadcast(hotkeyCaptureWebContents, PUSH.HOTKEY_CAPTURE_KEY, {
@@ -1639,7 +1649,11 @@ function attachComposedBindings(c: ComposedApp, s: Shell): ComposedBindings {
       else if (routed === 'meeting') meetingGesture.release();
       routed = null;
     });
-    globeKeyDispose = () => globe.stop();
+    globeKeyDispose = () => {
+      unsubPress();
+      unsubRelease();
+      globe.stop();
+    };
   }
 
   // ─── Power monitor ───────────────────────────────────────────────────────
@@ -2023,18 +2037,16 @@ async function swapComposedTo(userId: string | null): Promise<void> {
     }
     composed = null;
   }
-  // NOTE: we intentionally do NOT restore AppleFnUsageType on sign-out. For a
-  // user whose hotkey is Fn, flipping the OS preference back to "Show Emoji"
-  // here (or on quit) is what re-poisons the per-app preference caches of
-  // already-running apps on macOS: the OS caches AppleFnUsageType per app at
-  // launch and doesn't reliably reload it, so a flip back to emoji sticks until
-  // each app is relaunched. Keeping the value monotonic at 0 (set once, never
-  // reset while Fn is the hotkey) is what makes Fn reliably suppress the emoji
-  // panel. The user's prior value is still restored on the deliberate switch to
-  // a non-Fn hotkey — see syncFnUsage's non-Fn branch.
+  // NOTE: nothing to do here for the Fn emoji panel. We no longer touch
+  // AppleFnUsageType at all — the panel is suppressed in the Globe CGEventTap
+  // (drops the keycode-179 Globe-action event), so there is no system
+  // preference to set on sign-in or restore on sign-out.
   if (userId !== null) {
     composed = await s.composeForUser(userId);
     composedBindings = attachComposedBindings(composed, s);
+    // Install the Globe tap iff this user actually owns Fn (and onboarding is
+    // done). A non-Fn user's tap stays off — signing in does not seize Fn.
+    reconcileGlobeTap();
     if (composed.meetingDetection) {
       micMonitorStatus.serviceStarted = true;
       micMonitorStatus.serviceStartedAt = Date.now();
@@ -2334,6 +2346,7 @@ function registerE2eHooksIfEnabled(): void {
       if (!shell) throw new Error('completeWizard: shell not ready');
       shell.globalDb.setOnboardingCompletedAt(Date.now());
       onboardingComplete = true;
+      reconcileGlobeTap();
     },
     /**
      * Force the UpdateService into `ready` state so the renderer's
@@ -2468,11 +2481,13 @@ app.whenReady().then(async () => {
       if (!shell) return;
       shell.logger.info('accessibility grant changed', { granted });
       if (granted) {
-        // Re-grant: restart the Globe tap (its internal AX precheck will
-        // confirm trust before touching CGEventTapCreate) and re-arm
-        // uiohook if any press/release bindings are still registered.
+        // Re-grant: reconcile the Globe tap rather than starting it
+        // unconditionally — it should come back only if Fn is actually owned
+        // (or a capture is open), so we don't re-seize Fn for a non-Fn user on
+        // re-grant. The manager's AX precheck still guards CGEventTapCreate.
+        // Also re-arm uiohook if any press/release bindings are registered.
         try {
-          shell.platform.globeKey?.start();
+          reconcileGlobeTap();
         } catch (err) {
           shell.logger.warn('globe-key restart after re-grant threw', {
             message: err instanceof Error ? err.message : String(err),
@@ -2709,14 +2724,9 @@ app.on('before-quit', async (event) => {
     }
     updateService = null;
   }
-  // We intentionally do NOT restore AppleFnUsageType on quit. Restoring the
-  // user's prior "Show Emoji" here flips the OS preference back, and because
-  // macOS caches it per app at launch (and doesn't reliably reload running
-  // apps), the next launch's set-to-0 won't reach already-running apps — so the
-  // emoji panel reappears until each app is relaunched. Keeping 0 monotonic
-  // across quit/relaunch is what reliably suppresses the panel for Fn users.
-  // The prior value is restored only on a deliberate switch to a non-Fn hotkey
-  // (syncFnUsage's non-Fn branch).
+  // Nothing to restore on quit: AppleFnUsageType is no longer touched. The Fn
+  // emoji panel is suppressed in the Globe CGEventTap, so the OS preference
+  // keeps whatever value the user chose.
   await shell.shutdown();
   shell = null;
   audioProcessHandle?.kill();
