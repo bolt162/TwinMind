@@ -1,14 +1,16 @@
 /**
- * SessionsList — recent recordings filtered by `mode`, with title and time.
+ * SessionsList — recent recordings filtered by `mode`, with title and time
+ * (Figma light Notes design for meetings).
  *
- * Mounted twice (once per `Dictations` / `Meetings` tab). Filters the shared
- * list client-side because the list is small (capped at 50). Clicking a row
- * opens the SessionDetail view (transcript). Trash button on hover deletes
- * (with a soft confirm so we don't nuke by accident).
+ * Mounted for the Notes (meeting) tab. Filters the shared list client-side
+ * because the list is small (capped at 50). Clicking a card opens the
+ * SessionDetail view (transcript — still on the dark theme until its own Figma
+ * frame lands). A hover trash deletes (with an in-app confirm modal). The
+ * Notes tab also shows a promo banner pointing at the web/mobile apps.
  */
 
 import { useEffect, useState } from 'react';
-import { Trash2, Mic, Radio, RotateCw } from 'lucide-react';
+import { Trash2, Mic, RotateCw } from 'lucide-react';
 import type { OpenSessionRequest } from '../App';
 import { useSessions, type SessionListItem } from '../hooks/useSessions';
 import { SessionDetail } from './SessionDetail';
@@ -16,6 +18,12 @@ import { SummaryButton } from './SummaryButton';
 import { CopyMeetingTranscriptListButton } from './CopyMeetingTranscriptListButton';
 import { AlertModal } from './AlertModal';
 import { cn } from './cn';
+import { Card } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { IconTile } from '@/components/ui/icon-tile';
+import { CaptureNotesBars } from '@/components/icons/capture-notes-bars';
+import { track } from '@/lib/analytics';
+import devicePromoUrl from '@/assets/notes/notes-promo-device.png';
 
 /**
  * Delete-flow state machine for the in-app modal:
@@ -47,11 +55,16 @@ export function SessionsList({ mode, openSession }: SessionsListProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [deleteFlow, setDeleteFlow] = useState<DeleteFlow | null>(null);
 
+  // One view event per mount (Notes tab).
+  useEffect(() => {
+    if (mode === 'meeting') track('notes_viewed');
+  }, [mode]);
+
   // Open the requested session's detail view when a deep-link arrives. Keyed
   // on the nonce so re-requesting the same id after a Back still opens it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: intentional — fire only on nonce bump so the same sessionId re-opens after Back.
   useEffect(() => {
     if (openSession) setSelectedId(openSession.sessionId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openSession?.nonce]);
 
   // Open the in-app confirm modal (replaces the old window.confirm).
@@ -64,10 +77,8 @@ export function SessionsList({ mode, openSession }: SessionsListProps) {
   };
 
   // Run the delete: show the spinner, fire the IPC, then branch on the result.
-  // On 'ok' main has removed the row and remove() refreshed the list, so we
-  // just close. 'busy' / 'backend_failed' swap to the matching dialog. Shared
-  // by the initial confirm and the backend_failed Retry button.
   const runDelete = async (sessionId: string, label: string) => {
+    track('note_deleted');
     setDeleteFlow({ kind: 'deleting', label });
     const status = await remove(sessionId);
     if (status === 'ok') {
@@ -81,9 +92,7 @@ export function SessionsList({ mode, openSession }: SessionsListProps) {
 
   if (selectedId) {
     // Reload on Back so any title edit (or future per-session mutation) made
-    // inside the detail view reflects in the row. The optimistic flip inside
-    // SessionDetail keeps the in-view text correct; this is just so the list
-    // catches up too.
+    // inside the detail view reflects in the row.
     return (
       <SessionDetail
         sessionId={selectedId}
@@ -97,34 +106,42 @@ export function SessionsList({ mode, openSession }: SessionsListProps) {
 
   const filtered = sessions.filter((s) => s.mode === mode);
   const modeLabel = mode === 'dictation' ? 'dictations' : 'meetings';
+  const showBanner = mode === 'meeting';
 
-  // Only show the "Loading…" placeholder on cold-load (sessions empty AND
-  // mid-fetch). Background refreshes leave the existing list visible so the
-  // UI doesn't blank-then-snap-back on every push.
+  let body: React.ReactNode;
   if (loading && sessions.length === 0) {
-    return <div className="text-sm text-zinc-500">Loading {modeLabel}…</div>;
-  }
-  if (filtered.length === 0) {
-    return (
-      <div className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-6 text-center text-sm text-zinc-400">
-        No {modeLabel} yet. Start one from the Recording tab.
-      </div>
+    body = <div className="text-sm text-muted-foreground">Loading {modeLabel}…</div>;
+  } else if (filtered.length === 0) {
+    body = (
+      <Card className="p-6 text-center text-sm text-muted-foreground">
+        No {modeLabel} yet. Start one from the Home tab.
+      </Card>
     );
-  }
-
-  return (
-    <>
-      <ul className="space-y-1.5">
+  } else {
+    body = (
+      <ul className="flex flex-col gap-4">
         {filtered.map((s) => (
           <SessionRow
             key={s.id}
             session={s}
-            onOpen={() => setSelectedId(s.id)}
+            onOpen={() => {
+              track('note_opened');
+              setSelectedId(s.id);
+            }}
             onDelete={() => requestDelete(s)}
             onRetry={() => retryFailed(s.id)}
           />
         ))}
       </ul>
+    );
+  }
+
+  return (
+    <>
+      <div className="flex flex-col gap-4">
+        {showBanner && <NotesPromoBanner />}
+        {body}
+      </div>
       {deleteFlow && (
         <AlertModal
           open
@@ -134,8 +151,6 @@ export function SessionsList({ mode, openSession }: SessionsListProps) {
           primaryLabel={deleteFlow.kind === 'confirm' ? 'Delete' : 'Retry'}
           dismissLabel={deleteFlow.kind === 'confirm' ? 'Cancel' : 'Dismiss'}
           onPrimary={
-            // Both the initial confirm and the backend_failed Retry re-issue the
-            // delete; 'busy' / 'deleting' have no primary action.
             deleteFlow.kind === 'confirm' || deleteFlow.kind === 'backend_failed'
               ? () => void runDelete(deleteFlow.sessionId, deleteFlow.label)
               : undefined
@@ -144,6 +159,43 @@ export function SessionsList({ mode, openSession }: SessionsListProps) {
         />
       )}
     </>
+  );
+}
+
+/**
+ * Promo banner — "View notes across every device". Left column has the pitch
+ * and an "Open on web" button (opens the web app); right column is the Figma
+ * device-mockup panel image (orange bg baked in).
+ */
+function NotesPromoBanner() {
+  return (
+    <div className="flex overflow-hidden rounded-2xl border border-card-border bg-card">
+      <div className="flex flex-1 flex-col justify-center gap-3 p-4">
+        <div>
+          <h3 className="text-base font-semibold text-primary">View notes across every device</h3>
+          <p className="mt-1 text-xs text-[#727588]">
+            Capture on mobile, desktop or apple watch and ask ChatGPT, Gemini, &amp; Claude
+          </p>
+        </div>
+        <Button
+          size="sm"
+          data-testid="notes-open-web-button"
+          onClick={() => {
+            track('notes_open_on_web_clicked');
+            void window.electronAPI.main.openWebApp().catch(() => {});
+          }}
+          className="w-fit rounded-full px-4"
+        >
+          Open on web
+        </Button>
+      </div>
+      <img
+        src={devicePromoUrl}
+        alt=""
+        aria-hidden
+        className="w-36 shrink-0 object-cover object-left"
+      />
+    </div>
   );
 }
 
@@ -158,11 +210,10 @@ function SessionRow({
   onDelete: () => void;
   onRetry: () => Promise<void>;
 }) {
-  const Icon = session.mode === 'meeting' ? Radio : Mic;
+  const isMeeting = session.mode === 'meeting';
   const startedAt = new Date(session.startedAt);
   // Length = captured audio time (max chunk.end_ms), not wall-clock-since-
-  // start, so device-loss / sleep gaps aren't counted — matches the figure
-  // SessionDetail's header shows. null when there's no audio yet.
+  // start, so device-loss / sleep gaps aren't counted. null when no audio yet.
   const durationSec =
     session.audioDurationMs !== null && session.audioDurationMs > 0
       ? Math.round(session.audioDurationMs / 1000)
@@ -173,6 +224,7 @@ function SessionRow({
 
   const handleRetry = async (e: React.MouseEvent) => {
     e.stopPropagation();
+    track('note_retried');
     setRetrying(true);
     try {
       await onRetry();
@@ -184,21 +236,22 @@ function SessionRow({
     }
   };
 
-  // Mirror SessionDetail's gate exactly: summary affordance is meeting-only
-  // and only after the recording has ended. Active / paused / dictation
-  // rows skip it entirely.
-  const showSummary = session.mode === 'meeting' && session.status === 'ended';
-  // Copy is meeting-only too — the detail view only renders Copy inside the
-  // `mode === 'meeting'` transcript header.
-  const showCopy = session.mode === 'meeting';
+  // Summary affordance is meeting-only and only after the recording ended;
+  // Copy is meeting-only too. Active / paused / dictation rows skip the row.
+  const showSummary = isMeeting && session.status === 'ended';
+  const showCopy = isMeeting;
   const showActionsRow = showSummary || showCopy;
 
+  const meta =
+    `${startedAt.toLocaleDateString()} · ${startedAt.toLocaleTimeString([], {
+      hour: 'numeric',
+      minute: '2-digit',
+    })}` +
+    (durationSec !== null ? ` · ${formatDuration(durationSec)}` : '') +
+    (session.status === 'paused_by_sleep' ? ' · paused by sleep' : '');
+
   return (
-    // Whole row is the click target. Inner buttons (Retry, Trash, Copy,
-    // Summary) stop propagation so clicks on them don't open the detail
-    // view. Using role/tabIndex on the <li> (not nesting a <button> with
-    // children that are also buttons) keeps the AX tree valid.
-    <li
+    <Card
       role="button"
       tabIndex={0}
       data-testid="session-row"
@@ -214,100 +267,83 @@ function SessionRow({
       }}
       aria-label={`Open ${session.title ?? `untitled ${session.mode}`}`}
       className={cn(
-        'group flex cursor-pointer flex-col gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/40 px-3 py-2 transition-colors',
-        'hover:border-zinc-700 hover:bg-zinc-900',
-        'focus:outline-none focus-visible:ring-1 focus-visible:ring-zinc-500',
+        'group flex cursor-pointer items-start gap-3 transition-colors',
+        'hover:border-primary/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
       )}
     >
-      <div className="flex items-center gap-3">
-        <div className="flex min-w-0 flex-1 items-center gap-3 text-left">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-zinc-800 text-zinc-300">
-            <Icon className="h-4 w-4" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="min-w-0 truncate text-sm font-medium text-zinc-100">
-                {session.title ?? `Untitled ${session.mode}`}
-              </span>
-              {isLive && (
-                <span className="shrink-0 rounded-full bg-red-600/30 px-1.5 py-0.5 text-[10px] font-medium text-red-300">
-                  live
-                </span>
+      <IconTile>
+        {isMeeting ? <CaptureNotesBars className="size-4" /> : <Mic className="size-4" />}
+      </IconTile>
+
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="min-w-0 truncate text-sm font-medium text-foreground">
+            {session.title ?? `Untitled ${session.mode}`}
+          </span>
+          {isLive && (
+            <span className="shrink-0 rounded-full bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
+              live
+            </span>
+          )}
+        </div>
+
+        {showActionsRow ? (
+          // Copy + Summary each stopPropagation in their own handlers; the
+          // empty meta area still bubbles to the row's onClick.
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex shrink-0 items-center gap-2">
+              {showCopy && (
+                <CopyMeetingTranscriptListButton
+                  sessionId={session.id}
+                  sessionStartedAt={session.startedAt}
+                  hasText={session.hasText}
+                />
+              )}
+              {showSummary && (
+                <SummaryButton
+                  sessionId={session.id}
+                  status={session.summaryStatus}
+                  hasText={session.hasText}
+                  variant="outline"
+                />
               )}
             </div>
-            {/* For meetings the date moves to the actions row below so the
-                title row can stay compact. For dictations we keep the date
-                here since no actions row is rendered. */}
-            {!showActionsRow && (
-              <div className="truncate text-xs text-zinc-500">
-                {startedAt.toLocaleString()}
-                {durationSec !== null && ` · ${formatDuration(durationSec)}`}
-                {session.status === 'paused_by_sleep' && ' · paused by sleep'}
-              </div>
-            )}
+            <div className="min-w-0 truncate text-xs text-[#727588]">{meta}</div>
           </div>
-        </div>
+        ) : (
+          <div className="truncate text-xs text-[#727588]">{meta}</div>
+        )}
+      </div>
+
+      {/* Hover-revealed retry + delete, top-right of the card. */}
+      <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
         {hasFailures && (
-          <button
-            type="button"
+          <Button
+            variant="pill"
+            size="sm"
             onClick={handleRetry}
             disabled={retrying}
-            className={cn(
-              'flex shrink-0 items-center gap-1 rounded-md border border-amber-800/70 bg-amber-900/30 px-2 py-1 text-xs font-medium text-amber-200',
-              'hover:bg-amber-900/50 disabled:opacity-60',
-            )}
+            className="h-8 gap-1"
             aria-label={`Retry ${session.failedCount} failed chunks`}
           >
-            <RotateCw className={cn('h-3 w-3', retrying && 'animate-spin')} />
+            <RotateCw className={cn('size-3.5', retrying && 'animate-spin')} />
             Retry
-          </button>
+          </Button>
         )}
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="icon"
           onClick={(e) => {
-            // The confirm + spinner + result handling all live in SessionsList's
-            // delete-flow modal; the row just forwards the intent.
             e.stopPropagation();
             onDelete();
           }}
-          className="shrink-0 rounded-md p-1.5 text-zinc-500 opacity-0 transition-opacity hover:bg-zinc-800 hover:text-zinc-200 group-hover:opacity-100"
+          className="size-7"
           aria-label="Delete session"
         >
-          <Trash2 className="h-4 w-4" />
-        </button>
+          <Trash2 className="size-3.5" />
+        </Button>
       </div>
-      {showActionsRow && (
-        // No wrapper-level stopPropagation here — Copy + Summary buttons
-        // each call stopPropagation in their own onClick handlers. The
-        // empty timestamp area inside this row IS meant to bubble up to
-        // the row's onClick so the user can click anywhere outside the
-        // action buttons to open the detail view.
-        <div className="flex items-center gap-2 pl-11">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            {showCopy && (
-              <CopyMeetingTranscriptListButton
-                sessionId={session.id}
-                sessionStartedAt={session.startedAt}
-                hasText={session.hasText}
-              />
-            )}
-            {showSummary && (
-              <SummaryButton
-                sessionId={session.id}
-                status={session.summaryStatus}
-                hasText={session.hasText}
-                variant="outline"
-              />
-            )}
-          </div>
-          <div className="shrink-0 truncate text-xs text-zinc-500">
-            {startedAt.toLocaleString()}
-            {durationSec !== null && ` · ${formatDuration(durationSec)}`}
-            {session.status === 'paused_by_sleep' && ' · paused by sleep'}
-          </div>
-        </div>
-      )}
-    </li>
+    </Card>
   );
 }
 
@@ -342,17 +378,14 @@ function deleteModalCopy(
 }
 
 /**
- * Format a captured-audio length for the row's date/time line. Mirrors
- * SessionDetail's header convention: friendly "45s" / "12m 30s" under an
- * hour, switching to H:MM:SS past it so a 90-minute meeting reads as
- * "1:30:00" instead of "90m 0s".
+ * Format a captured-audio length for the row's meta line, matching the Figma
+ * "1h 35m" style: hours+minutes past an hour, "Xm" for whole minutes, and
+ * "Xs" only for sub-minute clips.
  */
 function formatDuration(sec: number): string {
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
-  const s = sec % 60;
-  if (h > 0) {
-    return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-  }
-  return m === 0 ? `${s}s` : `${m}m ${s}s`;
+  if (h > 0) return m === 0 ? `${h}h` : `${h}h ${m}m`;
+  if (m > 0) return `${m}m`;
+  return `${sec}s`;
 }

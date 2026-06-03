@@ -15,6 +15,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { Loader2 } from 'lucide-react';
 import { cn } from './cn';
+import { Button } from '@/components/ui/button';
 
 export interface AlertModalProps {
   readonly open: boolean;
@@ -74,15 +75,17 @@ export function AlertModal({
           }}
           className={cn(
             'fixed left-1/2 top-1/2 z-50 w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2',
-            'rounded-lg border border-zinc-800 bg-zinc-900 p-5 shadow-xl',
+            'rounded-2xl border border-card-border bg-card p-5 shadow-xl',
             'focus:outline-none',
           )}
         >
-          <Dialog.Title className="text-sm font-semibold text-zinc-100">{title}</Dialog.Title>
-          <Dialog.Description className="mt-2 text-sm text-zinc-400">{message}</Dialog.Description>
+          <Dialog.Title className="text-sm font-semibold text-foreground">{title}</Dialog.Title>
+          <Dialog.Description className="mt-2 text-sm text-muted-foreground">
+            {message}
+          </Dialog.Description>
           {loading ? (
             <div
-              className="mt-5 flex items-center justify-end gap-2 text-xs text-zinc-400"
+              className="mt-5 flex items-center justify-end gap-2 text-xs text-muted-foreground"
               data-testid="alert-modal-loading"
             >
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -90,29 +93,18 @@ export function AlertModal({
             </div>
           ) : (
             <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
+              <Button
+                variant="outline"
+                size="sm"
                 data-testid="alert-modal-dismiss"
                 onClick={onDismiss}
-                className={cn(
-                  'rounded-md border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200',
-                  'hover:bg-zinc-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-zinc-500',
-                )}
               >
                 {dismissLabel}
-              </button>
+              </Button>
               {onPrimary && (
-                <button
-                  type="button"
-                  data-testid="alert-modal-primary"
-                  onClick={onPrimary}
-                  className={cn(
-                    'rounded-md bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-900',
-                    'hover:bg-white focus:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400',
-                  )}
-                >
+                <Button size="sm" data-testid="alert-modal-primary" onClick={onPrimary}>
                   {primaryLabel}
-                </button>
+                </Button>
               )}
             </div>
           )}

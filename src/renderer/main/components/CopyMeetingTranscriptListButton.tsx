@@ -3,8 +3,9 @@
  * transcript via `sessions.get` on click (the list IPC doesn't include
  * chunks, since pre-loading 50 sessions' worth would be wasteful).
  *
- * Visual + output format match SessionDetail's CopyMeetingTranscriptButton
- * exactly; the formatter is shared via `transcriptClipboard`.
+ * Light pill chrome (Figma "Copy" button); shares the look of the row's
+ * "View summary" pill. The output format matches SessionDetail's copy button
+ * via the shared `transcriptClipboard` formatter.
  *
  * Disabled when the row's `hasText` is false (same gate the detail view
  * uses). Fetch failures surface as a small inline error.
@@ -13,6 +14,7 @@
 import { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { formatTranscriptForClipboard } from './transcriptClipboard';
+import { track } from '@/lib/analytics';
 
 export function CopyMeetingTranscriptListButton({
   sessionId,
@@ -38,6 +40,7 @@ export function CopyMeetingTranscriptListButton({
       const r = await window.electronAPI.sessions.get({ sessionId });
       const text = formatTranscriptForClipboard(r.transcripts, sessionStartedAt);
       await navigator.clipboard.writeText(text);
+      track('note_copied');
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch (e) {
@@ -55,20 +58,14 @@ export function CopyMeetingTranscriptListButton({
         data-copied={copied ? 'true' : 'false'}
         onClick={handleCopy}
         disabled={disabled}
-        className="inline-flex items-center gap-1 rounded-md border border-zinc-400 bg-black px-2 py-0.5 text-[11px] font-medium text-zinc-300 transition hover:border-zinc-300 hover:text-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-zinc-400 disabled:hover:text-zinc-300"
+        className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-primary/40 bg-card px-3 py-1 text-[13px] font-medium text-primary transition hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-card"
         aria-label={copied ? 'Copied' : 'Copy transcript'}
         title={copied ? 'Copied' : 'Copy transcript'}
       >
-        {copied ? (
-          // On the dark row background emerald-400 has enough contrast,
-          // unlike the white-pill variant which needs emerald-600.
-          <Check className="h-3 w-3 text-emerald-400" />
-        ) : (
-          <Copy className="h-3 w-3" />
-        )}
+        {copied ? <Check className="size-3.5 text-[#15803D]" /> : <Copy className="size-3.5" />}
         <span>{copied ? 'Copied' : 'Copy'}</span>
       </button>
-      {error && <span className="text-[11px] text-red-400">{error}</span>}
+      {error && <span className="text-xs text-destructive">{error}</span>}
     </div>
   );
 }

@@ -24,6 +24,7 @@ import { cn } from './cn';
 import { ArrowUpRight, Home, Mic, Settings as SettingsIcon } from 'lucide-react';
 import { UpdateButton } from './UpdateButton';
 import { Button } from '@/components/ui/button';
+import { CaptureNotesBars } from '@/components/icons/capture-notes-bars';
 import { track } from '@/lib/analytics';
 import logoUrl from '@/assets/home/twinmind-logo.svg';
 import sparkleUrl from '@/assets/home/sparkle.svg';
@@ -68,14 +69,14 @@ export function Layout({ tab, onTabChange, children }: LayoutProps) {
         {/* Renders only when an update is ready; sits left of View All Memories. */}
         <UpdateButton className="[-webkit-app-region:no-drag]" />
         <Button
-          variant="outline"
+          variant="pill"
           size="sm"
           data-testid="view-web-button"
           onClick={() => {
             track('view_all_memories_clicked');
             openWebApp();
           }}
-          className="h-9 gap-1 rounded-full border-primary/40 px-3 text-[13px] font-medium text-primary hover:bg-primary/5 [-webkit-app-region:no-drag]"
+          className="h-9 gap-1 [-webkit-app-region:no-drag]"
           aria-label="View all memories on the web"
         >
           View all memories
@@ -143,24 +144,5 @@ export function Layout({ tab, onTabChange, children }: LayoutProps) {
         </button>
       </footer>
     </div>
-  );
-}
-
-/**
- * Three vertical bars (short-tall-short) — the "capture notes" equalizer mark,
- * matching the Figma Notes tab and the HUD's Capture Notes button. `bg-current`
- * so the bars inherit the tab's text color. Sized by the `className` the nav
- * passes (size-4) to match the other tab icons' footprint.
- */
-function CaptureNotesBars({ className }: { className?: string }) {
-  return (
-    <span
-      className={cn('inline-flex shrink-0 items-center justify-center gap-[1.5px]', className)}
-      aria-hidden
-    >
-      <span className="block w-[1.5px] rounded-full bg-current" style={{ height: 7 }} />
-      <span className="block w-[1.5px] rounded-full bg-current" style={{ height: 13 }} />
-      <span className="block w-[1.5px] rounded-full bg-current" style={{ height: 7 }} />
-    </span>
   );
 }

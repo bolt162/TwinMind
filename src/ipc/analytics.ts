@@ -66,6 +66,15 @@ export const ANALYTICS_EVENTS = [
   'dictation_copied',
   'dictation_deleted',
   'dictation_retried',
+  // Notes (meetings) tab.
+  'notes_viewed',
+  'notes_open_on_web_clicked',
+  'note_opened',
+  'note_copied',
+  'note_summary_viewed',
+  'note_summary_generated',
+  'note_deleted',
+  'note_retried',
 ] as const;
 
 /** Allowed event names; mirrors §13.3 table. */

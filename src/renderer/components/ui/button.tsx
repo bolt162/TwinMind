@@ -31,6 +31,9 @@ const buttonVariants = cva(
         destructive:
           'bg-destructive text-destructive-foreground hover:bg-destructive/90',
         link: 'text-primary underline-offset-4 hover:underline',
+        // Rounded outline pill on a white surface (Figma): View all memories,
+        // Retry, Copy, View summary. Pair with size="sm".
+        pill: 'rounded-full border border-primary/40 bg-card text-[13px] font-medium text-primary hover:bg-primary/5',
       },
       size: {
         default: 'h-9 px-4 py-2',

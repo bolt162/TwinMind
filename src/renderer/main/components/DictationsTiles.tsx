@@ -16,6 +16,7 @@ import { useDictations, type DictationTile } from '../hooks/useDictations';
 import { cn } from './cn';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { IconTile } from '@/components/ui/icon-tile';
 import { track } from '@/lib/analytics';
 
 export function DictationsTiles() {
@@ -112,10 +113,10 @@ function DictationCard({
       className="group flex flex-col gap-3 transition-colors hover:border-primary/40"
     >
       <header className="flex items-start gap-3">
-        {/* Mic icon box — Figma: 40×40, #EEF7FB on a #B2CBD9 hairline. */}
-        <div className="flex size-10 shrink-0 items-center justify-center rounded-[10px] border border-border bg-[#EEF7FB]">
-          <Mic className="size-4 text-primary" />
-        </div>
+        {/* Mic icon box — shared 40×40 #EEF7FB tile. */}
+        <IconTile>
+          <Mic className="size-4" />
+        </IconTile>
 
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <div className="flex items-center gap-2">
@@ -140,11 +141,11 @@ function DictationCard({
         <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
           {hasFailures && (
             <Button
-              variant="outline"
+              variant="pill"
               size="sm"
               onClick={handleRetry}
               disabled={retrying}
-              className="h-8 gap-1 rounded-full border-primary/40 px-3 text-[13px] font-medium text-primary hover:bg-primary/5"
+              className="h-8 gap-1"
               aria-label={`Retry ${dictation.failedCount} failed chunks`}
             >
               <RotateCw className={cn('size-3.5', retrying && 'animate-spin')} />

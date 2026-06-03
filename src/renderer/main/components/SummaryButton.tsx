@@ -19,6 +19,7 @@
 
 import { useState } from 'react';
 import { ExternalLink, Sparkles } from 'lucide-react';
+import { track } from '@/lib/analytics';
 
 export function SummaryButton({
   sessionId,
@@ -30,12 +31,11 @@ export function SummaryButton({
   status: 'pending' | 'completed' | 'failed' | null;
   hasText: boolean;
   /**
-   * Visual style for the completed-state "View Summary" button.
-   *   prominent — solid white pill, black text (SessionDetail).
-   *   outline   — transparent pill, white border + text (SessionsList row,
-   *               where a solid white pill would dominate the row visually).
-   * Non-completed states ("Generate summary", "Generating summary…") share
-   * the muted dark style across both variants.
+   * Visual style for the button.
+   *   prominent — dark solid/secondary pills used by the (still-dark)
+   *               SessionDetail view.
+   *   outline   — the Figma light pill used by the Notes list row (shares the
+   *               "View all memories" pill chrome).
    */
   variant?: 'prominent' | 'outline';
 }) {
@@ -44,11 +44,16 @@ export function SummaryButton({
 
   const isCompleted = status === 'completed';
   const isPending = status === 'pending';
+  const light = variant === 'outline';
 
   // Pending: no actionable affordance. Render plain muted text so the row
   // stays clickable (the parent <li> opens the detail view).
   if (isPending) {
-    return <span className="text-[11px] text-zinc-400">Syncing…</span>;
+    return (
+      <span className={light ? 'text-xs text-muted-foreground' : 'text-[11px] text-zinc-400'}>
+        Syncing…
+      </span>
+    );
   }
 
   // Generate requires transcript text; View has no such requirement.
@@ -60,6 +65,7 @@ export function SummaryButton({
     if (disabled) return;
     setError(null);
     if (isCompleted) {
+      track('note_summary_viewed');
       // Main builds the deep link from the configured TWINMIND_APP_URL +
       // session id, then opens it externally. The renderer never crafts a
       // URL the user could be tricked into following.
@@ -70,6 +76,7 @@ export function SummaryButton({
       }
       return;
     }
+    track('note_summary_generated');
     setBusy(true);
     try {
       await window.electronAPI.sessions.retrySummary({ sessionId });
@@ -82,18 +89,16 @@ export function SummaryButton({
 
   const label = isCompleted ? 'View Summary' : 'Generate summary';
 
-  // Completed-state styling switches on `variant`: prominent (default) is
-  // the solid white pill used in SessionDetail; outline is a transparent
-  // pill with a white border + white text, used by the SessionsList row.
-  // Non-completed states share the muted dark style across both variants
-  // since they're secondary fallbacks.
-  const completedClass =
-    variant === 'outline'
-      ? 'inline-flex items-center gap-1 rounded-md border border-zinc-400 bg-black px-2 py-0.5 text-[11px] font-medium text-zinc-300 transition hover:border-zinc-300 hover:text-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-zinc-400 disabled:hover:text-zinc-300'
-      : 'inline-flex items-center gap-1 rounded-md border border-zinc-300 bg-white px-2 py-0.5 text-[11px] font-medium text-black transition hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-white';
-  const secondaryClass =
+  // Light (Notes list) shares one pill chrome for both states. Prominent
+  // (SessionDetail, still dark) keeps the original solid/secondary styles.
+  const lightPill =
+    'inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-primary/40 bg-card px-3 py-1 text-[13px] font-medium text-primary transition hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-card';
+  const darkCompleted =
+    'inline-flex items-center gap-1 rounded-md border border-zinc-300 bg-white px-2 py-0.5 text-[11px] font-medium text-black transition hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-white';
+  const darkSecondary =
     'inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-800/50 px-2 py-0.5 text-[11px] text-zinc-200 transition hover:border-zinc-600 hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-zinc-800/50';
-  const buttonClass = isCompleted ? completedClass : secondaryClass;
+  const buttonClass = light ? lightPill : isCompleted ? darkCompleted : darkSecondary;
+  const iconClass = light ? 'size-3.5' : 'h-3 w-3';
 
   return (
     <div className="flex items-center gap-2">
@@ -105,10 +110,14 @@ export function SummaryButton({
         aria-label={label}
         title={label}
       >
-        {isCompleted ? <ExternalLink className="h-3 w-3" /> : <Sparkles className="h-3 w-3" />}
+        {isCompleted ? <ExternalLink className={iconClass} /> : <Sparkles className={iconClass} />}
         <span>{label}</span>
       </button>
-      {error && <span className="text-[11px] text-red-400">{error}</span>}
+      {error && (
+        <span className={light ? 'text-xs text-destructive' : 'text-[11px] text-red-400'}>
+          {error}
+        </span>
+      )}
     </div>
   );
 }
