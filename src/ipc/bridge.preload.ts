@@ -132,6 +132,7 @@ const electronAPI = {
       invoke(REQUEST.MAIN_SHOW_SESSION, input),
     showHome: () => invoke(REQUEST.MAIN_SHOW_HOME, {}),
     openWebApp: () => invoke(REQUEST.MAIN_OPEN_WEB_APP, {}),
+    openDiscord: () => invoke(REQUEST.MAIN_OPEN_DISCORD, {}),
   },
   analytics: {
     // Fire-and-forget UI analytics. Renderer callers should not await this;

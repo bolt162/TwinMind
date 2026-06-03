@@ -109,6 +109,7 @@ declare global {
         ): Promise<Record<string, never>>;
         showHome(): Promise<Record<string, never>>;
         openWebApp(): Promise<Record<string, never>>;
+        openDiscord(): Promise<Record<string, never>>;
       };
       readonly analytics: {
         /**

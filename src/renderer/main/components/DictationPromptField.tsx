@@ -62,10 +62,10 @@ export function DictationPromptField({ value, onApply }: Props) {
         onChange={(e) => setText(e.target.value)}
         spellCheck={false}
         aria-label="Dictation prompt"
-        className="h-40 w-full resize-none overflow-y-auto rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 font-mono text-xs leading-relaxed text-zinc-100 focus:border-zinc-500 focus:outline-none"
+        className="h-40 w-full resize-none overflow-y-auto rounded-2xl border border-primary/30 bg-white/90 px-3 py-3 text-sm leading-relaxed text-[#093F5E] outline-none backdrop-blur-xl focus:border-primary/50"
       />
       <div className="flex items-center justify-between">
-        <span className="text-xs tabular-nums text-zinc-500">
+        <span className="text-xs tabular-nums text-[#727588]">
           {text.length} / {MAX_DICTATION_PROMPT_LENGTH}
         </span>
         {dirty && (
@@ -74,7 +74,7 @@ export function DictationPromptField({ value, onApply }: Props) {
               type="button"
               data-testid="dictation-prompt-cancel"
               onClick={cancel}
-              className="rounded-md border border-zinc-700 px-3 py-1 text-xs text-zinc-300 hover:bg-zinc-800"
+              className="rounded-full border border-primary/40 bg-card px-3 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/5"
             >
               Cancel
             </button>
@@ -82,7 +82,7 @@ export function DictationPromptField({ value, onApply }: Props) {
               type="button"
               data-testid="dictation-prompt-apply"
               onClick={apply}
-              className="rounded-md bg-emerald-600 px-3 py-1 text-xs font-medium text-white hover:bg-emerald-500"
+              className="rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
             >
               Apply
             </button>

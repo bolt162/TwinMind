@@ -17,6 +17,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Pencil } from 'lucide-react';
 import {
   formatHotkey,
   hotkeysEqual,
@@ -215,36 +216,34 @@ export function HotkeyCaptureField({
   );
 
   return (
-    <div className="space-y-1">
-      <div className="flex items-center gap-2">
-        {!listening ? (
-          <>
-            <button
-              type="button"
-              onClick={beginListening}
-              data-testid={testId}
-              className="flex h-12 min-w-64 items-center justify-center gap-2 rounded-md border border-zinc-700 bg-zinc-900 px-5 text-base hover:border-zinc-500 hover:bg-zinc-800/80"
-            >
-              <span className="font-mono text-base tracking-wide text-zinc-100">
-                {displayValue}
-              </span>
-            </button>
-          </>
-        ) : (
-          <div className="flex h-12 min-w-64 items-center justify-center gap-2 rounded-md border border-emerald-700/60 bg-emerald-900/20 px-5 text-base text-emerald-200">
-            <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
-            Press your hotkey…
-            <button
-              type="button"
-              onClick={cancel}
-              className="ml-2 text-xs text-emerald-300/80 hover:text-emerald-100"
-            >
-              (Esc)
-            </button>
-          </div>
-        )}
-      </div>
-      {error && <p className="text-xs text-amber-400">{error}</p>}
+    <div className="flex flex-col items-end gap-1">
+      {!listening ? (
+        <button
+          type="button"
+          onClick={beginListening}
+          data-testid={testId}
+          title="Click to change"
+          // Figma keycap: 3D keytop — white→#E7E7E7 gradient, inset highlight,
+          // soft drop shadow, with the binding label + an edit (pencil) glyph.
+          className="flex h-14 min-w-[140px] items-center justify-center gap-2 rounded-md border border-black/25 bg-gradient-to-b from-white to-[#E7E7E7] px-4 shadow-[inset_0_2px_1px_rgba(255,255,255,0.9),0_1px_2px_rgba(0,0,0,0.12)] transition-colors hover:to-[#dedede]"
+        >
+          <span className="text-[15px] font-medium tracking-wide text-black">{displayValue}</span>
+          <Pencil className="size-4 text-black/40" />
+        </button>
+      ) : (
+        <div className="flex h-14 min-w-[140px] items-center justify-center gap-2 rounded-md border border-primary/40 bg-primary/5 px-4 text-sm text-primary">
+          <span className="inline-block size-2 animate-pulse rounded-full bg-primary" />
+          Press your hotkey…
+          <button
+            type="button"
+            onClick={cancel}
+            className="ml-1 text-xs text-primary/70 hover:text-primary"
+          >
+            (Esc)
+          </button>
+        </div>
+      )}
+      {error && <p className="text-right text-xs text-[#B45309]">{error}</p>}
     </div>
   );
 }

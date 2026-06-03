@@ -986,6 +986,12 @@ function wireIpc(b: IpcBridgeMain): void {
     await electronShell.openExternal(`${cfgRes.config.appUrl}/?sidebar=search`);
     return {};
   });
+  b.handle(REQUEST.MAIN_OPEN_DISCORD, async () => {
+    // Fixed invite URL — renderer can't supply one (Settings → Help → Report
+    // on Discord). Keeps the open-external surface narrow, like the web-app open.
+    await electronShell.openExternal('https://discord.com/invite/nb9bMfXtGT');
+    return {};
+  });
   b.handle(REQUEST.ANALYTICS_TRACK, ({ event, properties }) => {
     // Renderer UI events funnel through the single shell-owned Amplitude
     // client (§13.3). Input is already validated against the event allow-list

@@ -36,6 +36,8 @@
   --color-accent: #ff7400; /* TwinMind orange */
   --color-accent-foreground: #ffffff;
 
+  --color-toggle-on: #009c62; /* switch track, ON state */
+
   --color-destructive: #ed695e;
   --color-destructive-foreground: #ffffff;
 

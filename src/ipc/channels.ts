@@ -132,6 +132,12 @@ export const REQUEST = {
    */
   MAIN_OPEN_WEB_APP: 'main.openWebApp',
   /**
+   * Opens the TwinMind Discord invite in the default browser. URL is a
+   * main-side constant — the renderer can't supply one, keeping the
+   * open-external surface narrow (same pattern as MAIN_OPEN_WEB_APP).
+   */
+  MAIN_OPEN_DISCORD: 'main.openDiscord',
+  /**
    * Renderer → main analytics forward. The renderer never talks to Amplitude
    * directly (§13.3); it forwards a typed event name + primitive-only props
    * here, and the single main-side `AnalyticsClient` records it. Input is
@@ -959,6 +965,7 @@ export interface RequestPayloads {
   [REQUEST.MAIN_SHOW_SESSION]: { input: MainShowSessionInput; output: Empty };
   [REQUEST.MAIN_SHOW_HOME]: { input: Empty; output: Empty };
   [REQUEST.MAIN_OPEN_WEB_APP]: { input: Empty; output: Empty };
+  [REQUEST.MAIN_OPEN_DISCORD]: { input: Empty; output: Empty };
   [REQUEST.ANALYTICS_TRACK]: { input: AnalyticsTrackInput; output: Empty };
   [REQUEST.DIAGNOSTIC_MEETING_DETECTION_STATUS]: {
     input: Empty;

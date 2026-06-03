@@ -1,19 +1,32 @@
 /**
- * SettingsPage — read + write app settings via IPC.
+ * SettingsPage — read + write app settings via IPC (Figma light design).
  *
  * Mirrors `AppSettings` from SettingsStore but works against the
- * structurally-typed payload that crosses IPC. Saves on every change (with
- * a small debounce visual via `pendingSave`); no explicit Save button.
+ * structurally-typed payload that crosses IPC. Saves on every change; no
+ * explicit Save button. Each section is a white card on the app gradient.
  */
 
 import { useEffect, useState } from 'react';
-import { Mic, Radio, Accessibility as AccessibilityIcon, Bell } from 'lucide-react';
+import {
+  Mic,
+  Radio,
+  Accessibility as AccessibilityIcon,
+  Bell,
+  LogOut,
+  RefreshCw,
+  ChevronDown,
+} from 'lucide-react';
 import { useSettings } from '../hooks/useSettings';
 import { useUpdateState, type InstallBlockReason } from '../hooks/useUpdateState';
 import { cn } from './cn';
 import { HotkeyCaptureField } from './HotkeyCaptureField';
 import { DictationPromptField } from './DictationPromptField';
 import { FN_ONLY_HOTKEY, type Hotkey } from '@core/hotkey/HotkeyTypes';
+import { AlertModal } from './AlertModal';
+import { Card } from '@/components/ui/card';
+import { Switch } from '@/components/ui/switch';
+import { IconTile } from '@/components/ui/icon-tile';
+import { track } from '@/lib/analytics';
 
 export function SettingsPage() {
   const { settings, loading, save } = useSettings();
@@ -23,8 +36,13 @@ export function SettingsPage() {
     if (settings) setDraft(settings);
   }, [settings]);
 
+  // One view event per mount.
+  useEffect(() => {
+    track('settings_viewed');
+  }, []);
+
   if (loading || !draft) {
-    return <div className="text-sm text-zinc-500">Loading settings…</div>;
+    return <div className="text-sm text-muted-foreground">Loading settings…</div>;
   }
 
   // Save helper: merges + saves through IPC. The settings object is opaque
@@ -50,7 +68,7 @@ export function SettingsPage() {
   const notifications = (draft.notifications ?? {}) as Record<string, unknown>;
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-[26px] pb-2">
       <Section title="Account">
         <AccountCard />
       </Section>
@@ -63,13 +81,13 @@ export function SettingsPage() {
       </Section>
 
       <Section title="Meeting auto-detection">
-        <Toggle
+        <ToggleRow
           testId="settings-meeting-detect-enabled"
           label="Detect when another app opens the mic"
           checked={Boolean(meeting.enabled ?? true)}
           onChange={(v) => setPath('meetingDetection.enabled', v)}
         />
-        <Toggle
+        <ToggleRow
           testId="settings-meeting-detect-autostart"
           label="Auto-start recording on detection (no prompt)"
           checked={Boolean(meeting.autoStart ?? false)}
@@ -88,59 +106,72 @@ export function SettingsPage() {
         <FloatingButtonToggle />
       </Section>
 
-      <Section title="Hotkeys">
-        <div className="space-y-1">
-          <span className="block text-sm">Dictation hotkey</span>
-          <HotkeyCaptureField
-            value={(hotkeys.primary as Hotkey | null) ?? null}
-            onChange={(v) => setPath('hotkeys.primary', v)}
-            testId="settings-hotkey-dictation"
-            conflictWith={(hotkeys.meeting as Hotkey | null) ?? null}
-            conflictRole="capture notes"
-          />
-          <span className="block text-xs text-zinc-500">
-            Hold = press-to-talk dictation; double-tap = hands-free dictation
-            (single-tap to stop). Supports modifier-only (e.g., right ⌥) or
-            modifier + key (e.g., ⌘⇧D). Setting a non-Fn hotkey here disables
-            the Fn (Globe) key as a built-in dictation shortcut.
-          </span>
-        </div>
-        <div className="space-y-1 pt-2">
-          <span className="block text-sm">Capture notes (meeting) hotkey</span>
-          <HotkeyCaptureField
-            value={(hotkeys.meeting as Hotkey | null) ?? null}
-            onChange={(v) => setPath('hotkeys.meeting', v)}
-            emptyLabel="None"
-            testId="settings-hotkey-meeting"
-            conflictWith={(hotkeys.primary as Hotkey | null) ?? FN_ONLY_HOTKEY}
-            conflictRole="dictation"
-          />
-          <span className="block text-xs text-zinc-500">
-            Double-tap to start a meeting, single-tap to stop. Default: right ⌥.
-            Always active — it only runs while you're not already dictating, and
-            can't be the same combo as your dictation hotkey.
-          </span>
-        </div>
-      </Section>
+      {/* Hotkeys is a bare section (no card); each binding is its own tile. */}
+      <div className="flex flex-col gap-3">
+        <h2 className="text-base font-semibold text-primary">Hotkeys</h2>
+        <HotkeyTile
+          title="Dictation"
+          description="Hold to dictate, double-tap for hands-free (single-tap to stop). Modifier-only (e.g. right ⌥) or modifier + key. A non-Fn hotkey disables the Fn (Globe) shortcut."
+          field={
+            <HotkeyCaptureField
+              value={(hotkeys.primary as Hotkey | null) ?? null}
+              onChange={(v) => setPath('hotkeys.primary', v)}
+              testId="settings-hotkey-dictation"
+              conflictWith={(hotkeys.meeting as Hotkey | null) ?? null}
+              conflictRole="capture notes"
+            />
+          }
+        />
+        <HotkeyTile
+          title="Capture notes (meeting)"
+          description="Double-tap to start capturing, single-tap to stop. Default: right ⌥. Always active, but can't match your dictation hotkey."
+          field={
+            <HotkeyCaptureField
+              value={(hotkeys.meeting as Hotkey | null) ?? null}
+              onChange={(v) => setPath('hotkeys.meeting', v)}
+              emptyLabel="None"
+              testId="settings-hotkey-meeting"
+              conflictWith={(hotkeys.primary as Hotkey | null) ?? FN_ONLY_HOTKEY}
+              conflictRole="dictation"
+            />
+          }
+        />
+      </div>
 
       <Section title="Personalize your Dictation">
-        <div className="space-y-1">
-          <span className="block text-sm">Customize how your dictation is cleaned up</span>
-          <DictationPromptField
-            value={(dictation.customPrompt as string | null) ?? null}
-            onApply={(v) => setPath('dictation.customPrompt', v)}
-          />
-          <span className="block text-xs text-zinc-500">
-            This instruction is applied to your dictation transcripts (filler
-            removal, punctuation, casing, light formatting). Edit it to change
-            the style, then press Apply. Clear it and Apply to restore the
-            default. Affects dictation only — meetings are unchanged.
-          </span>
-        </div>
+        <span className="text-sm font-medium text-[#26283B]">
+          Customize how your dictation is cleaned up
+        </span>
+        <DictationPromptField
+          value={(dictation.customPrompt as string | null) ?? null}
+          onApply={(v) => {
+            track('dictation_prompt_applied');
+            void setPath('dictation.customPrompt', v);
+          }}
+        />
+        <HelperText>
+          This instruction is applied to your dictation transcripts (filler removal, punctuation,
+          casing, light formatting). Edit it, then press Apply. Clear it and Apply to restore the
+          default. Affects dictation only — meetings are unchanged.
+        </HelperText>
       </Section>
 
       <Section title="Updates">
         <UpdatesCard />
+      </Section>
+
+      <Section title="Help">
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-sm font-medium text-[#26283B]">Report a bug</span>
+          <OutlineButton
+            onClick={() => {
+              track('report_bug_clicked');
+              void window.electronAPI.main.openDiscord().catch(() => {});
+            }}
+          >
+            Report on Discord
+          </OutlineButton>
+        </div>
       </Section>
 
       <DangerZone />
@@ -148,35 +179,111 @@ export function SettingsPage() {
   );
 }
 
+/** White section card with an H2 heading. Danger Zone overrides the title color. */
+function Section({
+  title,
+  titleClassName,
+  children,
+}: {
+  title: string;
+  titleClassName?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <Card className="flex flex-col gap-3 border-0 shadow-[0_1px_2px_rgba(11,79,117,0.04)]">
+      <h2 className={cn('text-base font-semibold text-primary', titleClassName)}>{title}</h2>
+      <div className="flex flex-col gap-3">{children}</div>
+    </Card>
+  );
+}
+
+function HelperText({ children }: { children: React.ReactNode }) {
+  return <p className="text-xs text-[#727588]">{children}</p>;
+}
+
+/** Small outline pill button (Figma: rounded-20, white, faint primary border). */
+function OutlineButton({
+  onClick,
+  disabled,
+  title,
+  testId,
+  children,
+}: {
+  onClick: () => void;
+  disabled?: boolean;
+  title?: string;
+  testId?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={title}
+      data-testid={testId}
+      className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[20px] border border-primary/20 bg-card px-3 py-2 text-xs font-medium text-primary transition-colors hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-40"
+    >
+      {children}
+    </button>
+  );
+}
+
+/** Label + Switch row. */
+function ToggleRow({
+  label,
+  checked,
+  onChange,
+  testId,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  testId?: string;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4">
+      <span className="text-sm font-medium text-[#26283B]">{label}</span>
+      <Switch checked={checked} onCheckedChange={onChange} data-testid={testId} aria-label={label} />
+    </div>
+  );
+}
+
+/** One hotkey binding tile (Figma keycap card): title + desc on the left, the
+ *  capture field on the right. */
+function HotkeyTile({
+  title,
+  description,
+  field,
+}: {
+  title: string;
+  description: string;
+  field: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-center gap-4 rounded-2xl border border-card-border bg-card p-4 shadow-[4px_4px_32px_rgba(128,115,107,0.12)]">
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <span className="text-base font-semibold text-foreground">{title}</span>
+        <span className="text-xs text-[#727588]">{description}</span>
+      </div>
+      {field}
+    </div>
+  );
+}
+
 /**
  * UpdatesCard — current version + manual "Check for updates" + status line.
- *
- * Reads UpdateService state via IPC: a snapshot at mount, then live pushes on
- * UPDATE_STATE_CHANGED. The button is greyed when the service is disabled
- * (dev build, non-darwin) or while a check / download is in flight.
- *
- * Renderer treats `error` softly: the spec says check failures (404, network)
- * are silent, so we don't pop a banner. Settings shows a muted "Last check
- * failed — will retry" so support / power users can find it.
  */
 function UpdatesCard() {
-  // Shared with the floating "Update" button — `installBlocked` is true while
-  // a recording is capturing OR the just-stopped session is still
-  // transcribing/uploading, so the install action stays disabled until the
-  // HUD pill is fully idle. Main enforces the same gate as a backstop.
   const { state, installBlocked, blockReason } = useUpdateState();
   const [busy, setBusy] = useState(false);
 
   const onCheck = async () => {
+    track('check_for_updates_clicked');
     setBusy(true);
     try {
       await window.electronAPI.update.checkNow();
     } finally {
-      // The state machine transitions through 'checking' → 'idle' / 'available'.
-      // We could listen for the next state-change and clear busy then, but
-      // the visual feedback is dominated by the status line which reads from
-      // `state.phase`. Clearing busy here keeps the button re-clickable if
-      // the user wants to retry.
       setBusy(false);
     }
   };
@@ -184,9 +291,6 @@ function UpdatesCard() {
   const onInstall = async () => {
     setBusy(true);
     try {
-      // If main refuses (recording_active / not_ready) the process stays put;
-      // `installBlocked` reflects the live recording/processing state via the
-      // hook, so the disabled copy is already correct.
       await window.electronAPI.update.quitAndInstall();
     } finally {
       setBusy(false);
@@ -194,7 +298,7 @@ function UpdatesCard() {
   };
 
   if (!state) {
-    return <p className="text-xs text-zinc-500">Loading…</p>;
+    return <p className="text-xs text-[#727588]">Loading…</p>;
   }
 
   const isReady = state.phase === 'ready';
@@ -208,10 +312,10 @@ function UpdatesCard() {
         : undefined;
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-baseline justify-between">
-        <div>
-          <p className="text-sm text-zinc-200">TwinMind {state.currentVersion}</p>
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <p className="text-sm font-medium text-[#26283B]">TwinMind {state.currentVersion}</p>
           <UpdateStatusLine state={state} blockReason={blockReason} />
         </div>
         {isReady ? (
@@ -219,27 +323,25 @@ function UpdatesCard() {
             type="button"
             onClick={() => void onInstall()}
             disabled={busy || installBlocked}
-            className="rounded-md bg-emerald-600 px-3 py-1 text-xs font-medium text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex shrink-0 items-center rounded-[20px] bg-primary px-3 py-2 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-40"
             title={installTitle}
           >
             {busy ? 'Restarting…' : 'Restart & Update'}
           </button>
         ) : (
-          <button
-            type="button"
+          <OutlineButton
             onClick={() => void onCheck()}
             disabled={checkDisabled}
-            className="rounded-md border border-zinc-700 bg-zinc-800 px-3 py-1 text-xs text-zinc-100 hover:bg-zinc-700 disabled:opacity-40"
             title={state.disabled ? 'Updates are disabled in development builds' : undefined}
           >
             Check for updates
-          </button>
+          </OutlineButton>
         )}
       </div>
       {state.phase === 'downloading' && state.progressPercent !== null && (
-        <div className="h-1 w-full overflow-hidden rounded-full bg-zinc-800">
+        <div className="h-1 w-full overflow-hidden rounded-full bg-secondary">
           <div
-            className="h-full bg-emerald-600 transition-all"
+            className="h-full bg-primary transition-all"
             style={{ width: `${state.progressPercent}%` }}
           />
         </div>
@@ -255,36 +357,32 @@ function UpdateStatusLine({
   state: Awaited<ReturnType<typeof window.electronAPI.update.getState>>;
   blockReason: InstallBlockReason;
 }) {
-  // Disabled wins over phase — when disabled, phase is always 'idle' anyway,
-  // but the explanatory line is the useful signal for the user.
   if (state.disabled) {
     return (
-      <p className="text-xs text-zinc-500">
+      <p className="text-xs text-[#727588]">
         Updates are disabled in this build (development or non-macOS).
       </p>
     );
   }
   switch (state.phase) {
     case 'idle':
-      return <p className="text-xs text-zinc-400">You're on the latest version.</p>;
+      return <p className="text-xs text-[#727588]">You're on the latest version.</p>;
     case 'checking':
-      return <p className="text-xs text-zinc-400">Checking for updates…</p>;
+      return <p className="text-xs text-[#727588]">Checking for updates…</p>;
     case 'available':
       return (
-        <p className="text-xs text-zinc-400">
-          Update available: {state.version} — downloading…
-        </p>
+        <p className="text-xs text-[#727588]">Update available: {state.version} — downloading…</p>
       );
     case 'downloading':
       return (
-        <p className="text-xs text-zinc-400">
+        <p className="text-xs text-[#727588]">
           Downloading {state.version}…
           {state.progressPercent !== null ? ` ${state.progressPercent}%` : ''}
         </p>
       );
     case 'ready':
       return (
-        <p className="text-xs text-emerald-400">
+        <p className="text-xs font-medium text-toggle-on">
           {blockReason === 'recording'
             ? `${state.version} is ready — finish your recording first.`
             : blockReason === 'processing'
@@ -293,16 +391,13 @@ function UpdateStatusLine({
         </p>
       );
     case 'error':
-      // Check failures (404, network, etc.) are never surfaced to the user.
-      // Show the benign "latest version" line; the failure is logged main-side
-      // and the scheduler retries automatically.
-      return <p className="text-xs text-zinc-400">You're on the latest version.</p>;
+      return <p className="text-xs text-[#727588]">You're on the latest version.</p>;
   }
 }
 
 /**
  * Danger zone: deletes every session, chunk, transcript, recording, and stored
- * secret. Settings.json is left alone. Two-step confirmation: a button to
+ * secret. Settings.json is left alone. Two-step confirmation: a red button to
  * arm, then a typed "delete" string to confirm.
  */
 function DangerZone() {
@@ -316,6 +411,7 @@ function DangerZone() {
     setBusy(true);
     setError(null);
     try {
+      track('delete_all_data_clicked');
       await window.electronAPI.data.deleteEverything();
       setDone(true);
       setArmed(false);
@@ -328,39 +424,41 @@ function DangerZone() {
   };
 
   return (
-    <section className="space-y-3 rounded-lg border border-red-900/60 bg-red-950/20 p-4">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-red-300">
-        Danger zone
-      </h2>
-      <p className="text-sm text-zinc-300">
-        Delete all sessions, transcripts, audio files, and stored secrets. Settings are kept.
-      </p>
-      {!armed ? (
-        <button
-          type="button"
-          onClick={() => setArmed(true)}
-          className="rounded-md border border-red-700 bg-red-900/40 px-3 py-1.5 text-sm text-red-200 hover:bg-red-900/60"
-        >
-          Delete all data…
-        </button>
-      ) : (
-        <div className="space-y-2">
-          <label className="block text-xs text-zinc-400">
-            Type <code className="font-mono text-red-300">delete</code> to confirm:
-          </label>
+    <Card className="flex flex-col gap-3 border-0 shadow-[0_1px_2px_rgba(11,79,117,0.04)]">
+      <h2 className="text-base font-semibold text-[#CB0000]">Danger Zone</h2>
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-sm font-medium text-[#26283B]">
+          Delete all sessions, transcripts, audio files, and stored secrets. Settings are kept.
+        </p>
+        {!armed && (
+          <button
+            type="button"
+            onClick={() => setArmed(true)}
+            className="inline-flex shrink-0 items-center rounded-full bg-[#DF4132] px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-[#c8392b]"
+          >
+            Delete all data
+          </button>
+        )}
+      </div>
+      {armed && (
+        <div className="flex flex-col gap-2 rounded-xl border border-[#DF4132]/30 bg-[#DF4132]/5 p-3">
+          <span className="block text-xs text-[#727588]">
+            Type <code className="font-mono text-[#CB0000]">delete</code> to confirm:
+          </span>
           <div className="flex items-center gap-2">
             <input
+              // biome-ignore lint/a11y/noAutofocus: intentional — focus the confirm field the moment the destructive flow is armed.
               autoFocus
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
-              className="w-40 rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 text-sm"
+              className="w-40 rounded-md border border-border bg-card px-2 py-1 text-sm text-foreground outline-none focus:border-ring"
               placeholder="delete"
             />
             <button
               type="button"
               onClick={() => void wipe()}
               disabled={busy || confirm !== 'delete'}
-              className="rounded-md bg-red-600 px-3 py-1 text-xs text-white hover:bg-red-500 disabled:opacity-40"
+              className="inline-flex items-center rounded-full bg-[#DF4132] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#c8392b] disabled:opacity-40"
             >
               {busy ? 'Wiping…' : 'Delete everything'}
             </button>
@@ -370,34 +468,23 @@ function DangerZone() {
                 setArmed(false);
                 setConfirm('');
               }}
-              className="text-xs text-zinc-400 hover:text-zinc-200"
+              className="text-xs text-[#727588] hover:text-foreground"
             >
               Cancel
             </button>
           </div>
         </div>
       )}
-      {error && <p className="text-xs text-red-400">{error}</p>}
-      {done && <p className="text-xs text-emerald-400">Done. Everything deleted.</p>}
-    </section>
-  );
-}
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section className="space-y-3 rounded-lg border border-zinc-800 bg-zinc-900/30 p-4">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-400">{title}</h2>
-      <div className="space-y-3">{children}</div>
-    </section>
+      {error && <p className="text-xs text-[#CB0000]">{error}</p>}
+      {done && <p className="text-xs font-medium text-toggle-on">Done. Everything deleted.</p>}
+    </Card>
   );
 }
 
 /**
- * Floating-button show/hide toggle. Unlike the other Settings rows this isn't
- * part of per-user AppSettings — the preference is machine-scoped (it lives in
- * GlobalDb alongside the tray), so it reads/writes via the dedicated
- * `hudVisibility` IPC and subscribes to `hudVisibilityChanged` to stay in sync
- * with the tray-menu checkbox in real time. `checked` = button SHOWN.
+ * Floating-button show/hide toggle — machine-scoped (GlobalDb), so it reads/
+ * writes via the dedicated `hudVisibility` IPC and subscribes to
+ * `hudVisibilityChanged`. `checked` = button SHOWN.
  */
 function FloatingButtonToggle() {
   const [shown, setShown] = useState<boolean | null>(null);
@@ -409,11 +496,7 @@ function FloatingButtonToggle() {
       .then((r) => {
         if (!cancelled) setShown(!r.hidden);
       })
-      .catch(() => {
-        /* transient; leave loading until a later push or retry */
-      });
-    // Live-sync with the tray menu: when the user toggles from the tray, main
-    // broadcasts the new value and we mirror it here.
+      .catch(() => {});
     const unsub = window.electronAPI.on.hudVisibilityChanged((e) => {
       if (!cancelled) setShown(!e.hidden);
     });
@@ -429,68 +512,24 @@ function FloatingButtonToggle() {
   };
 
   return (
-    <div className="space-y-1">
-      <Toggle
+    <>
+      <ToggleRow
         testId="settings-floating-button-shown"
         label="Show the floating button"
         checked={shown ?? true}
         onChange={onChange}
       />
-      <span className="block text-xs text-zinc-500">
-        The floating pill at the bottom of your screen. Hiding it keeps your
-        hotkeys working — it still appears automatically while recording (and
-        for alerts), then hides again when idle.
-      </span>
-    </div>
-  );
-}
-
-function Toggle({
-  label,
-  checked,
-  onChange,
-  testId,
-}: {
-  label: string;
-  checked: boolean;
-  onChange: (v: boolean) => void;
-  testId?: string;
-}) {
-  return (
-    <label className="flex items-center justify-between gap-3 text-sm">
-      <span>{label}</span>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        data-testid={testId}
-        onClick={() => onChange(!checked)}
-        className={cn(
-          'relative h-5 w-9 shrink-0 rounded-full transition-colors',
-          checked ? 'bg-emerald-600' : 'bg-zinc-700',
-        )}
-      >
-        <span
-          className={cn(
-            'absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white transition-transform',
-            checked && 'translate-x-4',
-          )}
-        />
-      </button>
-    </label>
+      <HelperText>
+        The floating pill at the bottom of your screen. Hiding it keeps your hotkeys working — it
+        still appears automatically while recording (and for alerts), then hides again when idle.
+      </HelperText>
+    </>
   );
 }
 
 /**
- * Input device picker. Calls the new `recording_devices.list` IPC on mount
- * and surfaces a select with "System default" + each CoreAudio input
- * device. Selection persists to `settings.recording.inputDeviceId`; the
- * orchestrator re-reads that on every session start, so changes take
- * effect on the next recording without an app restart.
- *
- * The native enumeration may briefly be empty (addon not loaded, no input
- * devices present) — we still render the "System default" row so the user
- * can at least see what's stored.
+ * Input device picker — `recording_devices.list` IPC + a styled native select
+ * (kept native for optgroups + accessibility; the closed pill matches Figma).
  */
 function InputDeviceField({
   value,
@@ -518,118 +557,76 @@ function InputDeviceField({
       setLoading(false);
     }
   };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refresh is stable for our purposes; enumerate devices once on mount (the Refresh button re-runs it).
   useEffect(() => {
     void refresh();
   }, []);
 
-  // Bucket the devices for the optgroup layout. Built-in stays its own
-  // group (usually one entry — the Mac's mic); everything else goes under
-  // "Other devices" since the user mostly cares about "built-in vs not"
-  // when picking.
   const builtIn = devices.filter((d) => d.kind === 'built_in');
   const other = devices.filter((d) => d.kind !== 'built_in');
 
-  // If the saved deviceId is no longer in the device list (unplugged since
-  // last session), still show it as "Unavailable — <id>" so the user knows
-  // why their input behavior changed.
   const knownIds = new Set(devices.map((d) => d.id));
   const showOrphan = value !== null && !knownIds.has(value);
 
-  // First built-in mic (usually only one) — used to label the "auto"
-  // option meaningfully. When the user has no pinned device, the runtime
-  // resolver in main resolves to this mic's id at session start.
   const builtInDefault = builtIn[0] ?? null;
   const autoOptionLabel = builtInDefault
     ? `${builtInDefault.name} (recommended)`
     : 'Auto-detect (system default)';
 
   return (
-    <label className="block space-y-1">
-      <span className="text-sm">Input device</span>
-      <div className="flex items-center gap-2">
-        <select
-          data-testid="settings-input-device-select"
-          value={value ?? ''}
-          onChange={(e) => onChange(e.target.value === '' ? null : e.target.value)}
-          // Fixed width + truncate keeps the closed dropdown from auto-resizing
-          // to fit the current selection (short names shrink it, long names
-          // overflow the row). Chromium honors `truncate` on the closed <select>
-          // so long device names render with `…`. The OPEN dropdown list is
-          // rendered by the native widget — CSS doesn't apply there, so it
-          // shows full names; acceptable trade-off for not building a custom
-          // dropdown.
-          className="w-72 truncate rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 text-sm"
-        >
-          <option value="">{autoOptionLabel}</option>
-          {builtIn.length > 0 && (
-            <optgroup label="Built-in">
-              {builtIn.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                  {d.isDefault ? ' (current default)' : ''}
-                </option>
-              ))}
-            </optgroup>
-          )}
-          {other.length > 0 && (
-            <optgroup label="Other devices">
-              {other.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                  {d.isDefault ? ' (current default)' : ''}
-                </option>
-              ))}
-            </optgroup>
-          )}
-          {showOrphan && (
-            <option key={value ?? ''} value={value ?? ''}>
-              Unavailable — {value}
-            </option>
-          )}
-        </select>
-        <button
-          type="button"
-          onClick={() => void refresh()}
-          disabled={loading}
-          className="rounded-md border border-zinc-700 px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
-        >
-          {loading ? '…' : 'Refresh'}
-        </button>
+    <div className="flex flex-col gap-2">
+      <span className="text-sm font-medium text-[#26283B]">Input device</span>
+      <div className="flex items-center gap-3">
+        <div className="relative inline-flex min-w-0 flex-1">
+          <select
+            data-testid="settings-input-device-select"
+            value={value ?? ''}
+            onChange={(e) => onChange(e.target.value === '' ? null : e.target.value)}
+            className="h-9 w-full max-w-[275px] appearance-none truncate rounded-full border border-border bg-card pl-3 pr-9 text-sm text-primary outline-none focus:ring-2 focus:ring-ring/40"
+          >
+            <option value="">{autoOptionLabel}</option>
+            {builtIn.length > 0 && (
+              <optgroup label="Built-in">
+                {builtIn.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                    {d.isDefault ? ' (current default)' : ''}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {other.length > 0 && (
+              <optgroup label="Other devices">
+                {other.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                    {d.isDefault ? ' (current default)' : ''}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {showOrphan && (
+              <option key={value ?? ''} value={value ?? ''}>
+                Unavailable — {value}
+              </option>
+            )}
+          </select>
+          <ChevronDown className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-primary/70" />
+        </div>
+        <OutlineButton onClick={() => void refresh()} disabled={loading}>
+          <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
+          Refresh
+        </OutlineButton>
       </div>
-      <span className="block text-xs text-zinc-500">
-        The recommended option uses your Mac's built-in microphone. Pick a
-        specific device to pin it — TwinMind won't switch away even if you
-        change the OS default mid-recording.
-      </span>
-    </label>
+      <HelperText>
+        The recommended option uses your Mac's built-in microphone. Pick a specific device to pin
+        it — TwinMind won't switch away even if you change the OS default mid-recording.
+      </HelperText>
+    </div>
   );
 }
 
 // ─── Permissions section ───────────────────────────────────────────────────
-//
-// Lets the user re-grant any macOS TCC permission they previously denied or
-// skipped during onboarding. macOS does not let us programmatically revoke
-// or toggle a grant — the user always has to flip the switch in System
-// Settings — but we CAN:
-//   - Fire the OS request dialog when the state is `not_determined`.
-//   - Deep-link to the matching Privacy & Security pane on `denied` so the
-//     user has a one-click path to the toggle that matters.
-//
-// Per-permission caveats:
-//   - Mic: real introspection via `permissions.read({kind:'mic'})`. 2s poll
-//     while the page is mounted catches outside-the-app changes.
-//   - Accessibility: API conflates `denied` and `not_determined` into "not
-//     trusted". The global AccessibilityWatcher already polls; we subscribe
-//     to its `PUSH.ACCESSIBILITY_LOST` push for live updates here.
-//   - System audio: real introspection via TCC.framework's TCCAccessPreflight
-//     against kTCCServiceAudioCapture (wired through the native addon).
-//     Same 2s poll pattern as mic — a revoke via System Settings is reflected
-//     within one tick.
-//
-// Notifications are NOT a macOS permission for TwinMind — it uses its own
-// in-app notifications (the top-right banners: meeting detection + calendar
-// reminders). The row below is therefore a simple on/off app-setting toggle,
-// not an OS-permission row.
 
 type GrantState = 'granted' | 'denied' | 'not_determined' | 'unavailable';
 
@@ -641,26 +638,15 @@ function PermissionsCard({
   onToggleNotifications: (next: boolean) => void;
 }) {
   return (
-    <div className="space-y-3">
+    <div className="flex flex-col gap-3">
       <MicrophoneRow />
       <SystemAudioRow />
       <AccessibilityRow />
-      <NotificationsToggleRow
-        enabled={notificationsEnabled}
-        onChange={onToggleNotifications}
-      />
+      <NotificationsToggleRow enabled={notificationsEnabled} onChange={onToggleNotifications} />
     </div>
   );
 }
 
-/**
- * Notifications row — a plain on/off toggle, not an OS permission. Controls
- * `settings.notifications.enabled`, the master switch for ALL of TwinMind's
- * in-app banners (meeting detection + calendar reminders). Off → no banner is
- * shown and any banner currently on screen is cleared; on → banners show again
- * (a still-pending calendar reminder re-surfaces). Uses the same switch styling
- * as the Meeting-auto-detection toggles.
- */
 function NotificationsToggleRow({
   enabled,
   onChange,
@@ -670,40 +656,23 @@ function NotificationsToggleRow({
 }) {
   return (
     <PermissionRow
-      icon={<Bell className="h-4 w-4" />}
+      icon={<Bell className="size-5" />}
       title="Notifications"
       description="Show in-app banners for detected meetings and calendar reminders."
       pill={null}
       actions={
-        <button
-          type="button"
-          role="switch"
-          aria-checked={enabled}
-          aria-label="Toggle notifications"
+        <Switch
+          checked={enabled}
+          onCheckedChange={onChange}
           data-testid="settings-notifications-enabled"
-          onClick={() => onChange(!enabled)}
-          className={cn(
-            'relative h-5 w-9 shrink-0 rounded-full transition-colors',
-            enabled ? 'bg-emerald-600' : 'bg-zinc-700',
-          )}
-        >
-          <span
-            className={cn(
-              'absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white transition-transform',
-              enabled && 'translate-x-4',
-            )}
-          />
-        </button>
+          aria-label="Toggle notifications"
+        />
       }
     />
   );
 }
 
-/**
- * Generic row container: icon column, title + description text column,
- * status pill, action button column. Used by all three rows so the
- * visual rhythm matches even though the action logic per row differs.
- */
+/** Generic permission row: 48px icon tile, title + description, status pill + action. */
 function PermissionRow({
   icon,
   title,
@@ -718,18 +687,16 @@ function PermissionRow({
   actions: React.ReactNode;
 }) {
   return (
-    <div className="flex items-start gap-3 rounded-lg border border-zinc-800 bg-zinc-950 p-3">
-      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-zinc-800 bg-zinc-900 text-zinc-300">
-        {icon}
-      </div>
+    <div className="flex items-center gap-3">
+      <IconTile className="size-12 rounded-xl">{icon}</IconTile>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
-          <span className="text-sm font-medium text-zinc-100">{title}</span>
+          <span className="text-sm font-semibold text-foreground">{title}</span>
           {pill}
         </div>
-        <p className="mt-0.5 text-xs text-zinc-500">{description}</p>
+        <p className="mt-0.5 text-xs text-[#727588]">{description}</p>
       </div>
-      <div className="flex shrink-0 flex-col items-end gap-1.5">{actions}</div>
+      <div className="flex shrink-0 items-center gap-2">{actions}</div>
     </div>
   );
 }
@@ -737,14 +704,14 @@ function PermissionRow({
 function StatusPill({ tone, label }: { tone: 'granted' | 'denied' | 'unknown'; label: string }) {
   const classes =
     tone === 'granted'
-      ? 'border-emerald-700/60 bg-emerald-900/30 text-emerald-300'
+      ? 'bg-toggle-on/10 text-toggle-on'
       : tone === 'denied'
-        ? 'border-red-800/70 bg-red-900/30 text-red-300'
-        : 'border-zinc-700 bg-zinc-800/60 text-zinc-300';
+        ? 'bg-[#CB0000]/10 text-[#CB0000]'
+        : 'bg-secondary text-[#727588]';
   return (
     <span
       className={cn(
-        'shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium leading-none uppercase tracking-wide',
+        'shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium uppercase leading-none tracking-wide',
         classes,
       )}
     >
@@ -753,34 +720,8 @@ function StatusPill({ tone, label }: { tone: 'granted' | 'denied' | 'unknown'; l
   );
 }
 
-function PrimaryActionButton({
-  onClick,
-  busy,
-  children,
-}: {
-  onClick: () => void;
-  busy?: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={busy}
-      className="rounded-md border border-amber-700/70 bg-amber-900/40 px-3 py-1 text-xs font-medium text-amber-100 hover:bg-amber-900/60 disabled:opacity-40"
-    >
-      {children}
-    </button>
-  );
-}
-
 /**
  * Microphone row — full introspection. 2s poll on the live grant state.
- * Action branches `not_determined` → request, `denied`/`unavailable` →
- * open settings. Same logic that lives in the HUD's mic-permission banner
- * and in onboarding's MicStep — kept consistent so users see the same
- * vocabulary everywhere ("Allow" for a new prompt, "Open settings" for
- * a fix-it-yourself flow).
  */
 function MicrophoneRow() {
   const [grant, setGrant] = useState<GrantState>('not_determined');
@@ -829,7 +770,7 @@ function MicrophoneRow() {
 
   const actions =
     grant === 'granted' ? null : (
-      <PrimaryActionButton onClick={() => void onAction()} busy={busy}>
+      <OutlineButton onClick={() => void onAction()} disabled={busy}>
         {grant === 'not_determined'
           ? busy
             ? 'Requesting…'
@@ -837,12 +778,12 @@ function MicrophoneRow() {
           : busy
             ? 'Opening…'
             : 'Open settings'}
-      </PrimaryActionButton>
+      </OutlineButton>
     );
 
   return (
     <PermissionRow
-      icon={<Mic className="h-4 w-4" />}
+      icon={<Mic className="size-5" />}
       title="Microphone"
       description="Required to record your voice."
       pill={pill}
@@ -851,13 +792,7 @@ function MicrophoneRow() {
   );
 }
 
-/**
- * System audio row — introspection via TCC.framework's TCCAccessPreflight on
- * kTCCServiceAudioCapture, called through the native addon. Behaves exactly
- * like MicrophoneRow: 2s poll for live updates, action button branches by
- * grant state. The poll is side-effect-free (no audio tap is opened), so it
- * is safe to run while a meeting is recording.
- */
+/** System audio row — TCC introspection, same shape as MicrophoneRow. */
 function SystemAudioRow() {
   const [grant, setGrant] = useState<GrantState>('not_determined');
   const [busy, setBusy] = useState(false);
@@ -905,7 +840,7 @@ function SystemAudioRow() {
 
   const actions =
     grant === 'granted' ? null : (
-      <PrimaryActionButton onClick={() => void onAction()} busy={busy}>
+      <OutlineButton onClick={() => void onAction()} disabled={busy}>
         {grant === 'not_determined'
           ? busy
             ? 'Requesting…'
@@ -913,12 +848,12 @@ function SystemAudioRow() {
           : busy
             ? 'Opening…'
             : 'Open settings'}
-      </PrimaryActionButton>
+      </OutlineButton>
     );
 
   return (
     <PermissionRow
-      icon={<Radio className="h-4 w-4" />}
+      icon={<Radio className="size-5" />}
       title="System audio capture"
       description="Lets meeting mode hear the other side of a Zoom or Meet call."
       pill={pill}
@@ -927,18 +862,7 @@ function SystemAudioRow() {
   );
 }
 
-/**
- * Accessibility row — the macOS API conflates `denied` and `not_determined`
- * (`isTrustedAccessibilityClient(false)` returns true/false only). So the
- * "Not granted" pill covers both. The primary action calls
- * `requestAccessibility`, which on macOS surfaces the system prompt AND
- * opens the Privacy → Accessibility pane in one call — works regardless of
- * the underlying state.
- *
- * Live updates come from the global AccessibilityWatcher push (no extra
- * polling here; the watcher already polls every 1.5s and broadcasts
- * transitions via PUSH.ACCESSIBILITY_LOST).
- */
+/** Accessibility row — push-driven; request opens the prompt + pane in one call. */
 function AccessibilityRow() {
   const [granted, setGranted] = useState<boolean>(false);
   const [busy, setBusy] = useState(false);
@@ -963,9 +887,6 @@ function AccessibilityRow() {
   const onGrant = async () => {
     setBusy(true);
     try {
-      // requestAccessibility(true) → surfaces the prompt AND opens the
-      // Privacy → Accessibility pane in one shot. The user flips the
-      // toggle and the watcher push above flips us to granted.
       await window.electronAPI.permissions.requestAccessibility();
     } finally {
       setBusy(false);
@@ -979,14 +900,14 @@ function AccessibilityRow() {
   );
 
   const actions = granted ? null : (
-    <PrimaryActionButton onClick={() => void onGrant()} busy={busy}>
+    <OutlineButton onClick={() => void onGrant()} disabled={busy}>
       {busy ? 'Opening…' : 'Grant'}
-    </PrimaryActionButton>
+    </OutlineButton>
   );
 
   return (
     <PermissionRow
-      icon={<AccessibilityIcon className="h-4 w-4" />}
+      icon={<AccessibilityIcon className="size-5" />}
       title="Accessibility"
       description="Required for Fn dictation, custom hotkeys, and auto-paste."
       pill={pill}
@@ -996,13 +917,7 @@ function AccessibilityRow() {
 }
 
 /**
- * AccountCard — shows the signed-in user + a Sign-out button.
- *
- * The auth state arrives via the AUTH_STATE_CHANGED push so this card stays
- * fresh as tokens rotate. On sign-out, main.ts tears down the per-user
- * ComposedApp; the renderer's App.tsx receives the push and routes to
- * SignInScreen, so this component never has to render an "I just signed
- * out" state — it gets unmounted with the SettingsPage.
+ * AccountCard — signed-in user + Sign Out. Auth arrives via AUTH_STATE_CHANGED.
  */
 function AccountCard() {
   const [user, setUser] = useState<{
@@ -1013,12 +928,6 @@ function AccountCard() {
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /**
-   * Shown when main refuses sign-out because a recording is active. Closes
-   * on backdrop click; re-opens automatically the next time the user clicks
-   * Sign out while still recording, so there's no race-condition where a
-   * fast clicker dismisses-and-presses past the guard.
-   */
   const [showRecordingBlock, setShowRecordingBlock] = useState(false);
 
   useEffect(() => {
@@ -1028,15 +937,14 @@ function AccountCard() {
   }, []);
 
   if (!user) {
-    // Settings is only reachable when authed, but renders during sign-out
-    // race — fall back gracefully rather than crashing.
-    return <p className="text-sm text-zinc-500">Not signed in.</p>;
+    return <p className="text-sm text-muted-foreground">Not signed in.</p>;
   }
 
   const handleSignOut = async () => {
     setBusy(true);
     setError(null);
     try {
+      track('sign_out_clicked');
       const r = await window.electronAPI.auth.signOut();
       if (!r.ok && r.error === 'recording_active') {
         setShowRecordingBlock(true);
@@ -1050,77 +958,46 @@ function AccountCard() {
 
   return (
     <>
-      <div className="flex items-center gap-4 rounded-lg border border-zinc-800 bg-zinc-950 p-4">
+      <div className="flex items-center gap-3">
         {user.photoUrl ? (
           <img
             src={user.photoUrl}
             alt=""
             referrerPolicy="no-referrer"
-            className="h-12 w-12 rounded-full border border-zinc-800 object-cover"
+            className="size-[46px] rounded-full border border-border object-cover"
           />
         ) : (
-          <div className="flex h-12 w-12 items-center justify-center rounded-full border border-zinc-800 bg-zinc-900 text-sm text-zinc-400">
+          <div className="flex size-[46px] items-center justify-center rounded-full border border-border bg-[#EEF7FB] text-sm font-medium text-primary">
             {(user.email[0] ?? '?').toUpperCase()}
           </div>
         )}
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium text-zinc-100">
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <div className="truncate text-sm font-medium text-foreground">
             {user.name ?? user.email}
           </div>
-          {user.name ? (
-            <div className="truncate text-xs text-zinc-500">{user.email}</div>
-          ) : null}
-          {error ? <div className="mt-1 text-xs text-red-400">{error}</div> : null}
+          {user.name ? <div className="truncate text-sm text-[#727588]">{user.email}</div> : null}
+          {error ? <div className="text-xs text-[#CB0000]">{error}</div> : null}
         </div>
         <button
           type="button"
           data-testid="sign-out-button"
           onClick={handleSignOut}
           disabled={busy}
-          className="rounded-md border border-zinc-800 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#CB0000]/30 bg-card px-3 py-1.5 text-xs font-semibold text-[#CB0000] transition-colors hover:bg-[#CB0000]/5 disabled:opacity-40"
         >
-          {busy ? 'Signing out…' : 'Sign out'}
+          <LogOut className="size-3.5" />
+          {busy ? 'Signing out…' : 'Sign Out'}
         </button>
       </div>
-      {showRecordingBlock ? (
-        <RecordingActiveModal onClose={() => setShowRecordingBlock(false)} />
-      ) : null}
+      {/* Reuse the shared (Radix, a11y-correct) AlertModal for the
+          can't-sign-out-mid-recording notice. */}
+      <AlertModal
+        open={showRecordingBlock}
+        title="Recording still in progress"
+        message="Please stop the recording before signing out."
+        dismissLabel="OK"
+        onDismiss={() => setShowRecordingBlock(false)}
+      />
     </>
-  );
-}
-
-/**
- * "You can't sign out mid-recording" modal. Backdrop click dismisses;
- * clicking Sign out again while still recording re-fires the IPC and main
- * still refuses → modal pops again. Stopping the recording first then
- * clicking Sign out works.
- */
-function RecordingActiveModal({ onClose }: { onClose: () => void }) {
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-    >
-      <div
-        className="max-w-sm rounded-lg border border-zinc-800 bg-zinc-950 p-5 shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="text-sm font-medium text-zinc-100">Recording still in progress</div>
-        <div className="mt-2 text-sm text-zinc-400">
-          Please stop the recording before signing out.
-        </div>
-        <div className="mt-4 flex justify-end">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md border border-zinc-800 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800"
-          >
-            OK
-          </button>
-        </div>
-      </div>
-    </div>
   );
 }

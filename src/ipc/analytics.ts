@@ -77,6 +77,13 @@ export const ANALYTICS_EVENTS = [
   'note_retried',
   'note_detail_viewed',
   'note_renamed',
+  // Settings tab.
+  'settings_viewed',
+  'sign_out_clicked',
+  'delete_all_data_clicked',
+  'check_for_updates_clicked',
+  'report_bug_clicked',
+  'dictation_prompt_applied',
 ] as const;
 
 /** Allowed event names; mirrors §13.3 table. */

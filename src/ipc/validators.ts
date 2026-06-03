@@ -513,6 +513,7 @@ export const RequestSchemas = {
   [REQUEST.MAIN_SHOW_SESSION]: { input: mainShowSessionInput, output: empty },
   [REQUEST.MAIN_SHOW_HOME]: { input: empty, output: empty },
   [REQUEST.MAIN_OPEN_WEB_APP]: { input: empty, output: empty },
+  [REQUEST.MAIN_OPEN_DISCORD]: { input: empty, output: empty },
   [REQUEST.ANALYTICS_TRACK]: { input: analyticsTrackInput, output: empty },
   [REQUEST.DIAGNOSTIC_MEETING_DETECTION_STATUS]: {
     input: empty,
