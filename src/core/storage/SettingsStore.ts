@@ -123,6 +123,14 @@ export interface AppSettings {
      * time). Clamped to a sane range when read.
      */
     leadTimeMinutes: number;
+    /**
+     * One-time migration marker: early 1.0.x shipped a 5-minute default; we
+     * now ship 1. Set to `true` on first load under the new build so existing
+     * users get the new default exactly once. After that the user is free to
+     * change `leadTimeMinutes` to anything (including 5) without it being
+     * snapped back.
+     */
+    leadTimeMigratedTo1: boolean;
   };
   advanced: {
     logLevel: 'trace' | 'debug' | 'info' | 'warn' | 'error';
@@ -158,7 +166,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   privacy: { sendAudioToProvider: true, autoDeleteOlderThanDays: 30 },
   meetingDetection: { enabled: true, autoStart: false },
   notifications: { enabled: true },
-  calendar: { enabled: true, leadTimeMinutes: 5 },
+  calendar: { enabled: true, leadTimeMinutes: 1, leadTimeMigratedTo1: true },
   advanced: { logLevel: 'info', asrProvider: 'twinmind', vadSilenceThresholdDbfs: -50 },
 };
 
@@ -286,9 +294,28 @@ function mergeDefaults(user: Partial<AppSettings>): AppSettings {
       ...(user.meetingDetection ?? {}),
     },
     notifications: { ...DEFAULT_SETTINGS.notifications, ...(user.notifications ?? {}) },
-    calendar: { ...DEFAULT_SETTINGS.calendar, ...(user.calendar ?? {}) },
+    calendar: mergeCalendar(user.calendar),
     advanced: mergeAdvanced(user.advanced),
   };
+}
+
+/**
+ * Merge `calendar` with one-time lead-time migration. Early 1.0.x shipped
+ * `leadTimeMinutes` defaulting to 5; we now ship 1 and want existing users
+ * flipped exactly once. The `leadTimeMigratedTo1` boolean on disk is the
+ * "this migration has run" marker — after the first load under the new
+ * build, the user is free to set `leadTimeMinutes` to anything (including
+ * 5) without being snapped back.
+ */
+function mergeCalendar(
+  user: Partial<AppSettings>['calendar'],
+): AppSettings['calendar'] {
+  const merged = { ...DEFAULT_SETTINGS.calendar, ...(user ?? {}) };
+  if (!user || !(user as { leadTimeMigratedTo1?: boolean }).leadTimeMigratedTo1) {
+    merged.leadTimeMinutes = 1;
+    merged.leadTimeMigratedTo1 = true;
+  }
+  return merged;
 }
 
 /**

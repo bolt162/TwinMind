@@ -33,7 +33,7 @@ import { type Logger, noopLogger } from '@core/observability/Logger';
 /** Rolling look-ahead window: events starting within the next 24h. */
 export const CALENDAR_WINDOW_MS = 24 * 60 * 60 * 1000;
 /** Default reminder lead time (minutes before start). Overridable in settings. */
-export const DEFAULT_LEAD_TIME_MINUTES = 5;
+export const DEFAULT_LEAD_TIME_MINUTES = 1;
 /** At most this many concurrent reminder candidates (calendar.md MAX_NOTIFICATIONS). */
 export const MAX_NOTIFICATION_CANDIDATES = 2;
 

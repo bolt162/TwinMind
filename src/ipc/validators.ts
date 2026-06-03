@@ -377,10 +377,8 @@ const sessionDeleteOutput = z.object({
 });
 const sessionUpdateTitleInput = z.object({
   sessionId: z.string().min(1).max(64),
-  // null = clear (UI falls back to "Untitled <mode>"). Capped at 50 chars
-  // so list rows stay compact and don't wrap; UI enforces the same via
-  // <input maxLength={50}>.
-  title: z.string().max(50).nullable(),
+  // null = clear (UI falls back to "Untitled <mode>").
+  title: z.string().nullable(),
 });
 
 const dictationListInput = z.object({

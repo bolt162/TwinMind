@@ -956,9 +956,10 @@ function wireIpc(b: IpcBridgeMain): void {
     // per-meeting "View Summary" deep link (main.ts:733). Renderer never
     // sees a URL it could spoof. Defaults to `https://app.twinmind.com`;
     // overridable via `TWINMIND_APP_URL` env var (e.g., staging builds).
+    // The "View All Memories" button lands on the search sidebar.
     const cfgRes = resolveTwinMindBackendConfig();
     if (!cfgRes.ok) throw new Error('Backend not configured');
-    await electronShell.openExternal(cfgRes.config.appUrl);
+    await electronShell.openExternal(`${cfgRes.config.appUrl}/?sidebar=search`);
     return {};
   });
   b.handle(REQUEST.HOTKEY_CAPTURE_BEGIN, (_input, ctx) => {
