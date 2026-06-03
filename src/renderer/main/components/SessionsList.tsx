@@ -169,7 +169,10 @@ export function SessionsList({ mode, openSession }: SessionsListProps) {
  */
 function NotesPromoBanner() {
   return (
-    <div className="flex overflow-hidden rounded-2xl border border-card-border bg-card">
+    // Fixed panel height (Figma 146px). The device image keeps its natural
+    // aspect (h-full w-auto, no object-cover crop) so the orange margins stay
+    // intact on both sides and the phone sits at the design's inset.
+    <div className="flex h-[146px] overflow-hidden rounded-2xl border border-card-border bg-card">
       <div className="flex flex-1 flex-col justify-center gap-3 p-4">
         <div>
           <h3 className="text-base font-semibold text-primary">View notes across every device</h3>
@@ -189,12 +192,7 @@ function NotesPromoBanner() {
           Open on web
         </Button>
       </div>
-      <img
-        src={devicePromoUrl}
-        alt=""
-        aria-hidden
-        className="w-36 shrink-0 object-cover object-left"
-      />
+      <img src={devicePromoUrl} alt="" aria-hidden className="h-full w-auto shrink-0" />
     </div>
   );
 }
@@ -281,7 +279,7 @@ function SessionRow({
             {session.title ?? `Untitled ${session.mode}`}
           </span>
           {isLive && (
-            <span className="shrink-0 rounded-full bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
+            <span className="shrink-0 rounded-full bg-[#61C454]/15 px-1.5 py-0.5 text-[10px] font-medium text-[#61C454]">
               live
             </span>
           )}

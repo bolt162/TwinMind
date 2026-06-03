@@ -123,7 +123,7 @@ function DictationCard({
             <span className="text-sm font-medium text-foreground">{date}</span>
             <span className="text-sm font-medium text-foreground">{time}</span>
             {isLive && (
-              <span className="rounded-full bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
+              <span className="rounded-full bg-[#61C454]/15 px-1.5 py-0.5 text-[10px] font-medium text-[#61C454]">
                 live
               </span>
             )}
