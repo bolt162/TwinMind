@@ -17,6 +17,7 @@ import { cn } from './cn';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { IconTile } from '@/components/ui/icon-tile';
+import { LiveBadge } from '@/components/ui/live-badge';
 import { track } from '@/lib/analytics';
 
 export function DictationsTiles() {
@@ -122,11 +123,7 @@ function DictationCard({
           <div className="flex items-center gap-2">
             <span className="text-sm font-medium text-foreground">{date}</span>
             <span className="text-sm font-medium text-foreground">{time}</span>
-            {isLive && (
-              <span className="rounded-full bg-[#61C454]/15 px-1.5 py-0.5 text-[10px] font-medium text-[#61C454]">
-                live
-              </span>
-            )}
+            {isLive && <LiveBadge />}
             {dictation.status === 'paused_by_sleep' && (
               <span className="text-[10px] text-[#B45309]">paused by sleep</span>
             )}

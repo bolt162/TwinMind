@@ -75,6 +75,8 @@ export const ANALYTICS_EVENTS = [
   'note_summary_generated',
   'note_deleted',
   'note_retried',
+  'note_detail_viewed',
+  'note_renamed',
 ] as const;
 
 /** Allowed event names; mirrors §13.3 table. */

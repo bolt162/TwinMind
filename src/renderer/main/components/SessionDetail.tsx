@@ -1,16 +1,28 @@
 /**
- * SessionDetail — transcript view for one session.
+ * SessionDetail — meeting detail / transcript view (Figma light design).
  *
- * Fetches via session.get (IPC). Renders chunks in chronological order with
- * a small timestamp gutter. Chunks without a transcript (still uploading or
- * VAD-skipped) are absent — we don't show empty placeholders.
+ * Fetches via session.get (IPC). Renders a header card (icon, editable title,
+ * date·time·length meta, Live pill) and the transcript: each chunk is a bold
+ * timestamp above its text, divided by a hairline. The shell (top bar, nav,
+ * "Ask me anything" footer) is provided by Layout — this view renders inside
+ * it, so it only owns the Back button + header + transcript.
+ *
+ * Chunks without a transcript (still uploading or VAD-skipped) are absent — we
+ * don't show empty placeholders.
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronLeft, Copy, Loader2, Mic, Radio } from 'lucide-react';
+import { Check, ChevronLeft, Copy, Loader2, Mic } from 'lucide-react';
 import { useSession } from '../hooks/useSession';
 import { SummaryButton } from './SummaryButton';
 import { formatClockHHMM, formatTranscriptForClipboard } from './transcriptClipboard';
+import { Card } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { IconTile } from '@/components/ui/icon-tile';
+import { MetaLine } from '@/components/ui/meta-line';
+import { LiveBadge } from '@/components/ui/live-badge';
+import { CaptureNotesBars } from '@/components/icons/capture-notes-bars';
+import { track } from '@/lib/analytics';
 
 interface Props {
   readonly sessionId: string;
@@ -20,28 +32,31 @@ interface Props {
 export function SessionDetail({ sessionId, onClose }: Props) {
   const { data, error, loading } = useSession(sessionId);
 
+  // One view event per mount.
+  useEffect(() => {
+    track('note_detail_viewed');
+  }, []);
+
   return (
-    <div data-testid="session-detail" data-session-id={sessionId} className="space-y-3">
-      <button
-        type="button"
+    <div data-testid="session-detail" data-session-id={sessionId} className="flex flex-col gap-4">
+      <Button
+        variant="pill"
+        size="sm"
         data-testid="session-detail-back"
         onClick={onClose}
-        className="flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-200"
+        className="h-9 w-fit gap-1"
       >
-        <ChevronLeft className="h-3.5 w-3.5" /> Back to sessions
-      </button>
+        <ChevronLeft className="size-4" />
+        Back to notes
+      </Button>
 
       {loading && !data && (
-        <div className="flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900/40 p-4 text-sm text-zinc-400">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading transcript…
-        </div>
+        <Card className="flex items-center gap-2 p-4 text-sm text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" /> Loading transcript…
+        </Card>
       )}
 
-      {error && !data && (
-        <div className="rounded-lg border border-red-900/60 bg-red-950/40 p-4 text-sm text-red-300">
-          {error}
-        </div>
-      )}
+      {error && !data && <Card className="p-4 text-sm text-destructive">{error}</Card>}
 
       {data && <SessionHeader data={data} />}
       {data && (
@@ -59,49 +74,47 @@ export function SessionDetail({ sessionId, onClose }: Props) {
 }
 
 function SessionHeader({ data }: { data: NonNullable<ReturnType<typeof useSession>['data']> }) {
-  const Icon = data.mode === 'meeting' ? Radio : Mic;
+  const isMeeting = data.mode === 'meeting';
   const started = new Date(data.startedAt);
   // Duration = captured audio time, not wall-clock-since-start. Device-loss
-  // pauses and similar gaps don't get counted in the displayed total — the
-  // chunk-table is the authoritative timeline.
+  // pauses and similar gaps don't get counted — the chunk list is the
+  // authoritative timeline.
   const durationSec =
     data.audioDurationMs !== null && data.audioDurationMs > 0
       ? Math.round(data.audioDurationMs / 1000)
       : null;
+
+  const metaParts = [
+    started.toLocaleDateString(),
+    started.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
+  ];
+  if (durationSec !== null) metaParts.push(formatDuration(durationSec));
+  if (data.status === 'paused_by_sleep') metaParts.push('paused by sleep');
+  if (data.status === 'paused_by_device_loss') metaParts.push('paused (mic disconnected)');
+
   return (
-    <div className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-4">
-      <div className="flex items-center gap-3">
-        <div className="flex h-8 w-8 items-center justify-center rounded-md bg-zinc-800 text-zinc-300">
-          <Icon className="h-4 w-4" />
-        </div>
-        <div className="min-w-0 flex-1">
+    <Card className="flex items-center gap-3 shadow-[4px_4px_32px_0_rgba(128,115,107,0.12)]">
+      <IconTile className="size-12 rounded-xl">
+        {isMeeting ? <CaptureNotesBars className="size-4" /> : <Mic className="size-4" />}
+      </IconTile>
+      <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-1.5">
           <EditableTitle sessionId={data.id} initial={data.title} mode={data.mode} />
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-500">
-            <span>
-              {started.toLocaleString()} · {data.mode}
-              {durationSec !== null && ` · ${formatDuration(durationSec)}`}
-            </span>
-            {data.status === 'active' && (
-              <span className="rounded-full bg-red-600/30 px-1.5 py-0.5 text-[10px] font-medium text-red-300">
-                live
-              </span>
-            )}
-            {data.status === 'paused_by_sleep' && <span>· paused by sleep</span>}
-            {data.status === 'paused_by_device_loss' && <span>· paused (mic disconnected)</span>}
-          </div>
+          <MetaLine parts={metaParts} className="min-w-0" />
         </div>
+        {data.status === 'active' && <LiveBadge />}
       </div>
-    </div>
+    </Card>
   );
 }
 
 /**
  * Click-to-edit title. Optimistic: the on-screen value flips immediately on
- * commit, then the IPC roundtrip runs in the background. On failure we
- * revert to the last-saved value and surface a small error caption.
+ * commit, then the IPC roundtrip runs in the background. On failure we revert
+ * to the last-saved value and surface a small error caption.
  *
- * Empty / whitespace input collapses to null on the server, which the
- * display path renders back as "Untitled <mode>".
+ * Empty / whitespace input collapses to null on the server, which the display
+ * path renders back as "Untitled <mode>".
  */
 function EditableTitle({
   sessionId,
@@ -128,7 +141,6 @@ function EditableTitle({
     setDraft(value ?? '');
     setError(null);
     setEditing(true);
-    // Defer focus until after the <input> renders.
     requestAnimationFrame(() => {
       inputRef.current?.focus();
       inputRef.current?.select();
@@ -141,6 +153,7 @@ function EditableTitle({
     setEditing(false);
     try {
       await window.electronAPI.sessions.updateTitle({ sessionId, title: next });
+      track('note_renamed');
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setValue(initial); // revert
@@ -169,7 +182,7 @@ function EditableTitle({
           }
         }}
         placeholder={`Untitled ${mode}`}
-        className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-2 py-0.5 text-sm font-medium text-zinc-100 outline-none focus:border-zinc-500"
+        className="w-full rounded-md border border-border bg-card px-2 py-0.5 text-base font-semibold text-foreground outline-none focus:border-ring"
       />
     );
   }
@@ -180,11 +193,11 @@ function EditableTitle({
         type="button"
         onClick={startEdit}
         title="Click to rename"
-        className="block w-full line-clamp-3 rounded text-left text-sm font-medium text-zinc-100 hover:bg-zinc-800/60"
+        className="line-clamp-2 block w-full rounded text-left text-base font-semibold text-foreground hover:bg-secondary/60"
       >
-        {value ?? <span className="text-zinc-400">{`Untitled ${mode}`}</span>}
+        {value ?? <span className="text-muted-foreground">{`Untitled ${mode}`}</span>}
       </button>
-      {error && <div className="text-xs text-red-400">Couldn't save: {error}</div>}
+      {error && <div className="text-xs text-destructive">Couldn't save: {error}</div>}
     </>
   );
 }
@@ -211,86 +224,74 @@ function TranscriptList({
   summaryStatus: 'pending' | 'completed' | 'failed' | null;
 }) {
   // Single source of truth for "is there any transcript text?" — drives the
-  // Copy button's disabled state AND the Generate-summary disabled state.
+  // Copy and Generate-summary disabled states.
   const hasText = items.some((t) => t.text.trim().length > 0);
-  // Show the summary button only for ended meetings (matches the previous
-  // SessionHeader gate). Active / paused meetings hide it because the
-  // summary call requires a final transcript.
+  // Summary button only for ended meetings — the summary call needs a final
+  // transcript, so active / paused meetings hide it.
   const showSummary = mode === 'meeting' && sessionStatus === 'ended';
 
   if (items.length === 0) {
     return (
-      <div className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-4 text-sm text-zinc-400">
+      <Card className="p-4 text-sm text-muted-foreground">
         No transcript yet. Chunks appear here as they're transcribed.
-      </div>
+      </Card>
     );
   }
+
   return (
-    <div className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-4">
-      {mode === 'meeting' && (
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-            Transcript
-          </span>
-          <div className="flex items-center gap-2">
-            <CopyMeetingTranscriptButton
-              items={items}
-              sessionStartedAt={sessionStartedAt}
+    <section className="flex flex-col gap-4">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-base font-semibold text-primary">Transcript</h2>
+        <div className="flex items-center gap-2">
+          <CopyMeetingTranscriptButton
+            items={items}
+            sessionStartedAt={sessionStartedAt}
+            hasText={hasText}
+          />
+          {showSummary && (
+            <SummaryButton
+              sessionId={sessionId}
+              status={summaryStatus}
               hasText={hasText}
+              variant="outline"
             />
-            {showSummary && (
-              <SummaryButton
-                sessionId={sessionId}
-                status={summaryStatus}
-                hasText={hasText}
-              />
-            )}
-          </div>
+          )}
         </div>
-      )}
-      <ol className="space-y-2">
-        {items.map((t) => {
+      </div>
+      <ol className="flex flex-col gap-6">
+        {items.map((t, i) => {
           // Display the *new-content* start, hiding the 2 s overlap prepend so
-          // adjacent chunks render contiguously (0:00→0:30→1:00 …). For
-          // meetings we render the wall-clock equivalent — derived from
-          // `session.started_at + chunk.start_ms + overlap` so EVERY chunk
-          // gets a consistent HH:MM regardless of when it was transcribed
-          // (pre-migration row, VAD-skipped, normal — all the same). For
-          // dictation we keep the relative MM:SS – MM:SS range.
+          // adjacent chunks render contiguously. Meetings render the wall-clock
+          // HH:MM (consistent for every chunk regardless of when transcribed);
+          // dictation keeps the relative MM:SS range.
           const newContentStartMs = t.startMs + t.overlapPrefixMs;
           const label =
             mode === 'meeting'
               ? formatClockHHMM(sessionStartedAt + newContentStartMs)
               : `${formatTimestamp(newContentStartMs)} – ${formatTimestamp(t.endMs)}`;
           return (
-            <li key={t.chunkId} data-testid="transcript-chunk" className="flex gap-3">
-              <span className="shrink-0 font-mono text-xs text-zinc-500 tabular-nums">
-                {label}
-              </span>
-              <span
+            <li key={t.chunkId} data-testid="transcript-chunk" className="flex flex-col gap-1">
+              <div className="text-sm font-semibold tabular-nums text-foreground">{label}</div>
+              <div
                 data-testid="transcript-chunk-text"
-                className="text-sm text-zinc-100 whitespace-pre-wrap"
+                className="whitespace-pre-wrap text-sm text-foreground"
               >
                 {t.text}
-              </span>
+              </div>
+              {i < items.length - 1 && <div className="mt-5 border-b border-[#CED3DB]" />}
             </li>
           );
         })}
       </ol>
-    </div>
+    </section>
   );
 }
 
 /**
- * Copy the whole meeting transcript to the clipboard, formatted as
- * `[HH:MM] chunk-text\n\n[HH:MM] chunk-text…`. Uses the same HH:MM
- * derivation as the inline timestamps so copied times match what the
- * user sees on screen exactly. Empty / VAD-skipped chunks are filtered
- * out so the output isn't littered with `[HH:MM]` lines and no text.
- *
- * Visual: Copy icon → Check icon for 1.5 s after success, then back to
- * Copy. Disabled when no chunks have any text. Matches the dictation
- * tile's copy affordance for visual consistency.
+ * Copy the whole meeting transcript, formatted as `[HH:MM] text\n\n…`. Uses the
+ * same HH:MM derivation as the inline timestamps so copied times match the
+ * screen. Empty / VAD-skipped chunks are filtered out by the shared formatter.
+ * Light pill chrome matching the Notes list Copy button.
  */
 function CopyMeetingTranscriptButton({
   items,
@@ -313,9 +314,8 @@ function CopyMeetingTranscriptButton({
     if (!hasText) return;
     try {
       await navigator.clipboard.writeText(text);
+      track('note_copied');
       setCopied(true);
-      // Brief visual confirmation; reset after a beat so the user can copy
-      // again without reloading.
       setTimeout(() => setCopied(false), 1500);
     } catch {
       /* clipboard write blocked — surface nothing; the user will notice the
@@ -328,17 +328,11 @@ function CopyMeetingTranscriptButton({
       type="button"
       onClick={handleCopy}
       disabled={!hasText}
-      className="inline-flex items-center gap-1 rounded-md border border-zinc-300 bg-white px-2 py-0.5 text-[11px] font-medium text-black transition hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-white"
+      className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full border border-primary/40 bg-card px-3 text-[13px] font-medium text-primary transition hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-card"
       aria-label={copied ? 'Copied' : 'Copy transcript'}
       title={copied ? 'Copied' : 'Copy transcript'}
     >
-      {copied ? (
-        // Slightly darker green on white background — emerald-400 is too
-        // faint against pure white to read as the success affordance.
-        <Check className="h-3 w-3 text-emerald-600" />
-      ) : (
-        <Copy className="h-3 w-3" />
-      )}
+      {copied ? <Check className="size-3.5 text-[#15803D]" /> : <Copy className="size-3.5" />}
       <span>{copied ? 'Copied' : 'Copy'}</span>
     </button>
   );
@@ -351,15 +345,15 @@ function formatTimestamp(ms: number): string {
   return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
 }
 
+/**
+ * Length for the header meta. Past an hour reads "1h 35m" (Figma); under an
+ * hour keeps seconds ("1m 46s"); sub-minute is "45s".
+ */
 function formatDuration(sec: number): string {
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
   const s = sec % 60;
-  // Meetings can run for hours; once we cross the hour mark switch from
-  // the friendly "5m 30s" to H:MM:SS so a 1.5-hour meeting reads as
-  // "1:30:00" instead of "90m 0s".
-  if (h > 0) {
-    return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-  }
-  return m === 0 ? `${s}s` : `${m}m ${s}s`;
+  if (h > 0) return m === 0 ? `${h}h` : `${h}h ${m}m`;
+  if (m > 0) return s === 0 ? `${m}m` : `${m}m ${s}s`;
+  return `${sec}s`;
 }

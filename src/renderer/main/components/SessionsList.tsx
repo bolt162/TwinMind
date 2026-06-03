@@ -9,7 +9,7 @@
  * Notes tab also shows a promo banner pointing at the web/mobile apps.
  */
 
-import { Fragment, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Trash2, Mic, RotateCw } from 'lucide-react';
 import type { OpenSessionRequest } from '../App';
 import { useSessions, type SessionListItem } from '../hooks/useSessions';
@@ -21,6 +21,8 @@ import { cn } from './cn';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { IconTile } from '@/components/ui/icon-tile';
+import { MetaLine } from '@/components/ui/meta-line';
+import { LiveBadge } from '@/components/ui/live-badge';
 import { CaptureNotesBars } from '@/components/icons/capture-notes-bars';
 import { track } from '@/lib/analytics';
 import devicePromoUrl from '@/assets/notes/notes-promo-device.png';
@@ -281,11 +283,7 @@ function SessionRow({
           <span className="min-w-0 truncate text-sm font-medium text-foreground">
             {session.title ?? `Untitled ${session.mode}`}
           </span>
-          {isLive && (
-            <span className="shrink-0 rounded-full bg-[#61C454]/15 px-1.5 py-0.5 text-[10px] font-medium text-[#61C454]">
-              live
-            </span>
-          )}
+          {isLive && <LiveBadge />}
         </div>
 
         {showActionsRow ? (
@@ -378,23 +376,6 @@ function deleteModalCopy(
         message: `We couldn't delete "${flow.label}" from the server, so it hasn't been removed. Retry, or dismiss to leave it for now.`,
       };
   }
-}
-
-/**
- * Meta line — "date · time · length" with 5px round dots between the parts
- * (Figma ellipse separators, #727588), 8px spacing.
- */
-function MetaLine({ parts, className }: { parts: string[]; className?: string }) {
-  return (
-    <div className={cn('flex items-center gap-2 text-xs text-[#727588]', className)}>
-      {parts.map((p, i) => (
-        <Fragment key={p}>
-          {i > 0 && <span className="size-[5px] shrink-0 rounded-full bg-current" aria-hidden />}
-          <span className="whitespace-nowrap">{p}</span>
-        </Fragment>
-      ))}
-    </div>
-  );
 }
 
 /**
