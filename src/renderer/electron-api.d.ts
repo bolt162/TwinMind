@@ -104,6 +104,9 @@ declare global {
       };
       readonly main: {
         showSessionsTab(): Promise<Record<string, never>>;
+        showSession(
+          input: RequestPayloads['main.showSession']['input'],
+        ): Promise<Record<string, never>>;
         showHome(): Promise<Record<string, never>>;
         openWebApp(): Promise<Record<string, never>>;
       };

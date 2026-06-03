@@ -351,11 +351,14 @@ function showMainWindowOnCurrentSpace(win: BrowserWindow): void {
   }
 }
 
-function openMainOnTab(tab: 'recording' | 'dictations' | 'meetings' | 'settings'): void {
+function openMainOnTab(
+  tab: 'recording' | 'dictations' | 'meetings' | 'settings',
+  sessionId?: string,
+): void {
   const navigate = (wc: WebContents) => {
     if (!bridge) return;
     try {
-      bridge.broadcast(wc, PUSH.NAVIGATE_TAB, { tab });
+      bridge.broadcast(wc, PUSH.NAVIGATE_TAB, sessionId ? { tab, sessionId } : { tab });
     } catch {
       /* renderer torn down */
     }
@@ -945,6 +948,18 @@ function wireIpc(b: IpcBridgeMain): void {
   });
   b.handle(REQUEST.MAIN_SHOW_SESSIONS_TAB, () => {
     openSessionsTab();
+    return {};
+  });
+  b.handle(REQUEST.MAIN_SHOW_SESSION, (input) => {
+    // Bring the main window forward on the session's tab. Meetings deep-link
+    // into the SessionDetail (live transcript) view via the sessionId in the
+    // NAVIGATE_TAB payload; dictations have no detail view, so we just land on
+    // the Dictations tab. Driven by the HUD recording waveform click.
+    if (input.mode === 'meeting') {
+      openMainOnTab('meetings', input.sessionId);
+    } else {
+      openMainOnTab('dictations');
+    }
     return {};
   });
   b.handle(REQUEST.MAIN_SHOW_HOME, () => {

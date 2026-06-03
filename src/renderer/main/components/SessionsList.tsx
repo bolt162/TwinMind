@@ -7,8 +7,9 @@
  * (with a soft confirm so we don't nuke by accident).
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Trash2, Mic, Radio, RotateCw } from 'lucide-react';
+import type { OpenSessionRequest } from '../App';
 import { useSessions, type SessionListItem } from '../hooks/useSessions';
 import { SessionDetail } from './SessionDetail';
 import { SummaryButton } from './SummaryButton';
@@ -33,12 +34,25 @@ type DeleteFlow =
 
 interface SessionsListProps {
   readonly mode: 'dictation' | 'meeting';
+  /**
+   * Deep-link request to open a specific session's detail view, pushed from
+   * main (HUD recording-waveform click). The `nonce` re-fires the open even
+   * for the same session id after the user has pressed Back.
+   */
+  readonly openSession?: OpenSessionRequest | null;
 }
 
-export function SessionsList({ mode }: SessionsListProps) {
+export function SessionsList({ mode, openSession }: SessionsListProps) {
   const { sessions, loading, reload, remove, retryFailed } = useSessions();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [deleteFlow, setDeleteFlow] = useState<DeleteFlow | null>(null);
+
+  // Open the requested session's detail view when a deep-link arrives. Keyed
+  // on the nonce so re-requesting the same id after a Back still opens it.
+  useEffect(() => {
+    if (openSession) setSelectedId(openSession.sessionId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openSession?.nonce]);
 
   // Open the in-app confirm modal (replaces the old window.confirm).
   const requestDelete = (session: SessionListItem) => {

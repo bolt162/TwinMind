@@ -109,6 +109,12 @@ const transcriptionUiState = z.discriminatedUnion('kind', [
 
 const navigateTab = z.object({
   tab: z.enum(['recording', 'dictations', 'meetings', 'settings']),
+  sessionId: z.string().min(1).max(64).optional(),
+});
+
+const mainShowSessionInput = z.object({
+  sessionId: z.string().min(1).max(64).optional(),
+  mode: z.enum(['dictation', 'meeting']),
 });
 
 // HotkeyChanged: `primary` (dictation) and `meeting` (Capture notes) are each
@@ -489,6 +495,7 @@ export const RequestSchemas = {
     output: sessionRetryFailedOutput,
   },
   [REQUEST.MAIN_SHOW_SESSIONS_TAB]: { input: empty, output: empty },
+  [REQUEST.MAIN_SHOW_SESSION]: { input: mainShowSessionInput, output: empty },
   [REQUEST.MAIN_SHOW_HOME]: { input: empty, output: empty },
   [REQUEST.MAIN_OPEN_WEB_APP]: { input: empty, output: empty },
   [REQUEST.DIAGNOSTIC_MEETING_DETECTION_STATUS]: {

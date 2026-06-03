@@ -128,6 +128,8 @@ const electronAPI = {
   },
   main: {
     showSessionsTab: () => invoke(REQUEST.MAIN_SHOW_SESSIONS_TAB, {}),
+    showSession: (input: RequestPayloads[typeof REQUEST.MAIN_SHOW_SESSION]['input']) =>
+      invoke(REQUEST.MAIN_SHOW_SESSION, input),
     showHome: () => invoke(REQUEST.MAIN_SHOW_HOME, {}),
     openWebApp: () => invoke(REQUEST.MAIN_OPEN_WEB_APP, {}),
   },

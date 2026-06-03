@@ -521,6 +521,38 @@ export function HudApp() {
     document.addEventListener('mouseup', onUp);
   };
 
+  // Stop whichever recording is live. Extracted so the white stop-square and
+  // any future caller share one code path with the right stop IPC per mode.
+  const stopActiveRecording = () => {
+    if (isRecording && mode === 'dictation') {
+      void window.electronAPI.recording.stopDictation().catch(() => {});
+    } else if (isRecording && mode === 'meeting') {
+      const sid = sessionIdRef.current;
+      if (sid) {
+        void window.electronAPI.recording.stopMeeting({ sessionId: sid }).catch(() => {});
+      }
+    }
+  };
+
+  // Open the active session's page in the main window. Meetings deep-link into
+  // the live SessionDetail (transcript) view via the sessionId; dictations have
+  // no detail view, so we just switch to the Dictations tab. If the meeting's
+  // sessionId isn't known yet, fall back to opening the meetings list.
+  const openActiveSession = () => {
+    if (mode === 'meeting') {
+      const sid = sessionIdRef.current;
+      if (sid) {
+        void window.electronAPI.main
+          .showSession({ sessionId: sid, mode: 'meeting' })
+          .catch(() => {});
+      } else {
+        void window.electronAPI.main.showSessionsTab().catch(() => {});
+      }
+    } else if (mode === 'dictation') {
+      void window.electronAPI.main.showSession({ mode: 'dictation' }).catch(() => {});
+    }
+  };
+
   const onPillClick = () => {
     if (dragMoved.current) {
       dragMoved.current = false;
@@ -536,21 +568,19 @@ export function HudApp() {
     if (resumePrompt) return;
     if (recording === 'idle' && txState.kind === 'idle') {
       // Idle click now starts a MEETING (Capture Notes) — the middle pill's
-      // identity. Capture the returned sessionId so the stop branch below can
-      // stopMeeting. (The right-hand button starts dictation.)
+      // identity. Capture the returned sessionId so the stop/open branches
+      // can target it. (The right-hand button starts dictation.)
       void window.electronAPI.recording
         .startMeeting()
         .then((r) => {
           sessionIdRef.current = r.sessionId;
         })
         .catch(() => {});
-    } else if (isRecording && mode === 'dictation') {
-      void window.electronAPI.recording.stopDictation().catch(() => {});
-    } else if (isRecording && mode === 'meeting') {
-      const sid = sessionIdRef.current;
-      if (sid) {
-        void window.electronAPI.recording.stopMeeting({ sessionId: sid }).catch(() => {});
-      }
+    } else if (isRecording) {
+      // While recording, a click on the pill BODY (waveform / timer — anywhere
+      // but the white stop-square, which stops via its own handler that
+      // stopPropagation()s) opens the session's page in the main window.
+      openActiveSession();
     }
     // For 'processing' and 'failed' states, clicks on the pill itself are no-ops
     // — the retry/history buttons inside the pill are what the user touches.
@@ -600,7 +630,7 @@ export function HudApp() {
         data-hud-recording={recording}
         aria-label={
           visual === 'recording'
-            ? (mode === 'meeting' ? 'Stop meeting' : 'Stop dictation')
+            ? (mode === 'meeting' ? 'Open meeting' : 'Open dictation')
             : visual === 'failed'
               ? 'Transcription failed; retry or open history'
               : visual === 'processing'
@@ -707,10 +737,42 @@ export function HudApp() {
         )}
         {visual === 'recording' && (
           <>
+            {/*
+              The white square is now its OWN stop control. role="button" (not a
+              nested <button>, which is invalid inside the pill's <button>) keeps
+              the markup valid while staying interactive + keyboard-reachable.
+              - onClick stops the recording and stopPropagation()s so it never
+                reaches the pill's onClick (which now OPENS the session).
+              - onMouseDown stopPropagation()s so grabbing the square never
+                starts a window drag — the waveform/timer area remains the drag
+                handle. p-1.5 grows the clickable area to ~20px; the matching
+                -m-1.5 cancels that padding's effect on layout, so the wrapper
+                still reserves only the original 8px footprint — the white
+                square sits exactly where it did and the waveform keeps its
+                full width.
+            */}
             <span
-              className="h-2 w-2 shrink-0 rounded-[1px] bg-white"
-              aria-hidden
-            />
+              role="button"
+              tabIndex={0}
+              data-hud-interactive="true"
+              data-testid="hud-stop-button"
+              aria-label={mode === 'meeting' ? 'Stop meeting' : 'Stop dictation'}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                stopActiveRecording();
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  stopActiveRecording();
+                }
+              }}
+              className="-m-1.5 flex shrink-0 cursor-pointer items-center justify-center p-1.5"
+            >
+              <span className="h-2 w-2 rounded-[1px] bg-white" aria-hidden />
+            </span>
             <Waveform bars={barsRef.current} />
             <span className="shrink-0 text-[11px] font-medium tabular-nums text-white/85">
               {formatElapsed(elapsedSec)}

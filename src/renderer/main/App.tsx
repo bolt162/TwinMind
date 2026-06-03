@@ -30,14 +30,36 @@ interface AuthState {
   configMissing: readonly string[] | null;
 }
 
+/**
+ * A request to deep-link into a specific session's detail view, carried on the
+ * NAVIGATE_TAB push (set when the HUD recording waveform is clicked for a
+ * meeting). `nonce` lets the same session id re-trigger an open after the user
+ * has pressed Back inside SessionDetail.
+ */
+export interface OpenSessionRequest {
+  readonly sessionId: string;
+  readonly nonce: number;
+}
+
 export function App() {
   const [tab, setTab] = useState<Tab>('recording');
   const [auth, setAuth] = useState<AuthState | null>(null);
   const [wizardDone, setWizardDone] = useState<boolean | null>(null);
+  const [openSession, setOpenSession] = useState<OpenSessionRequest | null>(null);
 
   // Subscribe to auth + tab-navigation pushes once.
   useEffect(() => {
-    const unsubNav = window.electronAPI.on.navigateTab((e) => setTab(e.tab));
+    const unsubNav = window.electronAPI.on.navigateTab((e) => {
+      setTab(e.tab);
+      if (e.sessionId) {
+        // Bump the nonce so re-opening the same session (after a Back) still
+        // re-fires the effect in SessionsList.
+        setOpenSession((prev) => ({
+          sessionId: e.sessionId!,
+          nonce: (prev?.nonce ?? 0) + 1,
+        }));
+      }
+    });
     const unsubAuth = window.electronAPI.on.authStateChanged((s) => setAuth(s));
     void window.electronAPI.auth.getState().then((s) => setAuth(s));
     return () => {
@@ -97,12 +119,20 @@ export function App() {
   }
 
   return (
-    <AuthedLayout tab={tab} onTabChange={setTab} />
+    <AuthedLayout tab={tab} onTabChange={setTab} openSession={openSession} />
   );
 }
 
 /** Settings hook only mounts once we're authed — main refuses SETTINGS_GET pre-auth. */
-function AuthedLayout({ tab, onTabChange }: { tab: Tab; onTabChange: (t: Tab) => void }) {
+function AuthedLayout({
+  tab,
+  onTabChange,
+  openSession,
+}: {
+  tab: Tab;
+  onTabChange: (t: Tab) => void;
+  openSession: OpenSessionRequest | null;
+}) {
   const { settings, loading } = useSettings();
   if (loading || !settings) {
     return (
@@ -115,7 +145,7 @@ function AuthedLayout({ tab, onTabChange }: { tab: Tab; onTabChange: (t: Tab) =>
     <Layout tab={tab} onTabChange={onTabChange}>
       {tab === 'recording' && <HomePage />}
       {tab === 'dictations' && <DictationsTiles />}
-      {tab === 'meetings' && <SessionsList mode="meeting" />}
+      {tab === 'meetings' && <SessionsList mode="meeting" openSession={openSession} />}
       {tab === 'settings' && <SettingsPage />}
     </Layout>
   );

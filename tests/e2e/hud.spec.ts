@@ -104,3 +104,45 @@ test('D2 HUD pill transitions through recording states for a meeting', async ({ 
   // recording=idle (visual may transiently be 'processing'/'busy' first).
   await expect(pill).toHaveAttribute('data-hud-recording', 'idle');
 });
+
+test('D3 recording pill: stop square + body opens the live meeting page', async ({ app }) => {
+  await app.completeWizard();
+  await app.signIn();
+
+  const main = await app.mainPage();
+  const hud = await app.hudPage();
+  const pill = hud.getByTestId('hud-pill');
+
+  // Start a meeting and wait for the recording visual to settle.
+  await main.evaluate(async () => {
+    await window.electronAPI.recording.startMeeting();
+  });
+  await expect(pill).toHaveAttribute('data-hud-visual', 'recording');
+
+  // The white square is now its own stop control rendered inside the pill.
+  await expect(hud.getByTestId('hud-stop-button')).toBeVisible();
+
+  const sid = (await app.diagnostics()).orchestrator.sessionId;
+  expect(sid).not.toBeNull();
+
+  // Clicking the pill BODY (waveform/timer — not the stop square) opens the
+  // session's page in the main window. We drive the same IPC `onPillClick`
+  // fires rather than simulating the click directly: the HUD is transparent
+  // and its mouse-ignore toggling makes real clicks flaky from Playwright
+  // (same rationale as D2). This still exercises the full open path:
+  // showSession → NAVIGATE_TAB(sessionId) → App routing → SessionDetail.
+  await hud.evaluate(async (id: string) => {
+    await window.electronAPI.main.showSession({ sessionId: id, mode: 'meeting' });
+  }, sid!);
+
+  // Main window deep-links into the live meeting's detail view.
+  const detail = main.getByTestId('session-detail');
+  await expect(detail).toBeVisible();
+  await expect(detail).toHaveAttribute('data-session-id', sid!);
+
+  // Stop the meeting via IPC so the session doesn't linger active.
+  await main.evaluate(async (id: string) => {
+    await window.electronAPI.recording.stopMeeting({ sessionId: id });
+  }, sid!);
+  await expect(pill).toHaveAttribute('data-hud-recording', 'idle');
+});

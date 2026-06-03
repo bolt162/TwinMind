@@ -116,6 +116,7 @@ export const REQUEST = {
   HUD_END_DRAG: 'hud.endDrag',
   SESSION_RETRY_FAILED: 'session.retryFailed',
   MAIN_SHOW_SESSIONS_TAB: 'main.showSessionsTab',
+  MAIN_SHOW_SESSION: 'main.showSession',
   MAIN_SHOW_HOME: 'main.showHome',
   /**
    * Opens the TwinMind web app in the user's default browser. URL is
@@ -330,6 +331,22 @@ export type TranscriptionUiState =
 
 export interface NavigateTab {
   readonly tab: 'recording' | 'dictations' | 'meetings' | 'settings';
+  /**
+   * Optional session to open once the tab is shown. Currently set only when
+   * the HUD's recording waveform is clicked for a meeting — the renderer
+   * routes this into the SessionDetail (live transcript) view. Omitted for
+   * plain tab navigation (and for dictation, which has no detail view).
+   */
+  readonly sessionId?: string;
+}
+
+/** Input for MAIN_SHOW_SESSION — open the main window on the session's tab
+ *  and (for meetings) deep-link into its detail view. `sessionId` is optional
+ *  because dictations have no detail view (we only switch to the Dictations
+ *  tab); meetings supply it to open the live SessionDetail. */
+export interface MainShowSessionInput {
+  readonly sessionId?: string;
+  readonly mode: 'dictation' | 'meeting';
 }
 
 /**
@@ -926,6 +943,7 @@ export interface RequestPayloads {
     output: SessionRetryFailedOutput;
   };
   [REQUEST.MAIN_SHOW_SESSIONS_TAB]: { input: Empty; output: Empty };
+  [REQUEST.MAIN_SHOW_SESSION]: { input: MainShowSessionInput; output: Empty };
   [REQUEST.MAIN_SHOW_HOME]: { input: Empty; output: Empty };
   [REQUEST.MAIN_OPEN_WEB_APP]: { input: Empty; output: Empty };
   [REQUEST.DIAGNOSTIC_MEETING_DETECTION_STATUS]: {
