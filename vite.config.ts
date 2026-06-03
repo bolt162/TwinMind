@@ -38,6 +38,9 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
+      // shadcn convention: `@/…` resolves to the renderer root so generated
+      // ui primitives can import `@/lib/utils` etc. Mirrored in tsconfig.base.
+      '@': path.resolve(__dirname, 'src/renderer'),
       '@ipc': path.resolve(__dirname, 'src/ipc'),
       '@renderer': path.resolve(__dirname, 'src/renderer'),
       // Renderer imports the shared Hotkey types from core. Only that one

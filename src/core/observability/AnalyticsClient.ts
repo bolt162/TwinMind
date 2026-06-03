@@ -10,45 +10,12 @@
 
 import { type Logger, noopLogger } from './Logger';
 
-/** Allowed event names; mirrors §13.3 table. Add cautiously. */
-export type AnalyticsEvent =
-  | 'app_launched'
-  | 'app_quit'
-  | 'onboarding_step_completed'
-  | 'permission_requested'
-  | 'recording_started'
-  | 'recording_stopped'
-  | 'transcription_succeeded'
-  | 'transcription_failed'
-  | 'chunk_vad_skipped'
-  | 'device_change_during_recording'
-  | 'crash_recovery_performed'
-  | 'offline_queue_drained'
-  | 'mic_activity_detected'
-  | 'meeting_notification_shown'
-  | 'meeting_notification_failed'
-  | 'meeting_notification_outcome'
-  | 'meeting_detection_suppressed'
-  | 'calendar_notification_shown'
-  | 'calendar_notification_outcome'
-  | 'settings_changed'
-  | 'diagnostic_bundle_exported'
-  | 'data_deleted'
-  | 'installer_completed'
-  | 'update_check_started'
-  | 'update_available'
-  | 'update_downloaded'
-  | 'update_install_clicked'
-  | 'update_install_blocked_by_recording'
-  | 'update_error'
-  /**
-   * Umbrella event for failures that don't have (or don't warrant) their own
-   * typed event. Properties carry a `type` string for filtering — e.g.
-   * `auth_sign_in`, `summary_request`, `native_addon_load`. Tailored errors
-   * (transcription_failed, update_error) keep their specific events because
-   * their property shapes are richer.
-   */
-  | 'error_occurred';
+// The event-name vocabulary now lives in `@ipc/analytics` — a dependency-free
+// module shared with the renderer, which forwards UI events over the
+// `analytics.track` IPC channel. Re-export it here so existing
+// `@core/observability/AnalyticsClient` importers are unaffected.
+export type { AnalyticsEvent } from '@ipc/analytics';
+import type { AnalyticsEvent } from '@ipc/analytics';
 
 export interface IAnalyticsClient {
   /**

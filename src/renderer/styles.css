@@ -1,6 +1,77 @@
 /* Tailwind v4 — single-line CSS-first import. No config file needed. */
 @import 'tailwindcss';
 
+/* ─── Design tokens (light) ──────────────────────────────────────────────────
+   Seeded from the Figma "Mac App" light designs. Tailwind v4 reads `@theme`
+   custom properties and generates matching utilities (e.g. `--color-primary`
+   → `bg-primary` / `text-primary`; `--color-border` → `border-border`). The
+   shadcn primitives in `components/ui/*` consume these semantic names, so the
+   palette lives in exactly one place.
+
+   Scope note: this stylesheet is shared by all three renderer bundles (main /
+   hud / notify). Only the MAIN window opts into the light theme — it applies
+   `font-sans` + the app gradient on its own roots. The HUD and notify cards
+   use hardcoded colors and never reference these tokens, so they are
+   unaffected. */
+@theme {
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  /* Surfaces + text */
+  --color-background: #fffaef; /* warm cream base of the window gradient */
+  --color-foreground: #0f0f12; /* near-black body text */
+  --color-card: #ffffff;
+  --color-card-foreground: #0f0f12;
+  --color-popover: #ffffff;
+  --color-popover-foreground: #0f0f12;
+
+  /* Brand */
+  --color-primary: #0b4f75; /* TwinMind deep blue — headings, brand text */
+  --color-primary-foreground: #ffffff;
+  --color-secondary: #eaf4f8;
+  --color-secondary-foreground: #0b4f75;
+
+  --color-muted: #eef2f5;
+  --color-muted-foreground: #9fa6b5; /* placeholder / secondary copy */
+
+  --color-accent: #ff7400; /* TwinMind orange */
+  --color-accent-foreground: #ffffff;
+
+  --color-destructive: #ed695e;
+  --color-destructive-foreground: #ffffff;
+
+  /* Lines + form controls */
+  --color-border: #b2cbd9; /* pill / card hairline */
+  --color-input: #b2cbd9;
+  --color-ring: #0b4f75;
+
+  /* macOS traffic-light dots (used only if we ever render our own) */
+  --color-traffic-red: #ed695e;
+  --color-traffic-yellow: #f4be4f;
+  --color-traffic-green: #61c454;
+
+  --radius: 0.75rem;
+}
+
+/* Gradients can't be expressed as color tokens, so they live as plain custom
+   properties + helper classes. `app-bg` paints the main window's background;
+   `ai-text` is the blue→bronze→orange gradient used on accent words ("Ask me
+   anything", etc.). */
+:root {
+  --app-gradient: linear-gradient(180deg, #d2ecf1 1%, #fffaef 100%);
+  --ai-gradient: linear-gradient(90deg, #0b4f75 0%, #85623b 43%, #ff7400 100%);
+}
+
+.app-bg {
+  background-image: var(--app-gradient);
+}
+
+.ai-text {
+  background-image: var(--ai-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
 /* HUD-specific: make the HTML/body fully transparent so the round button
    renders against the desktop wallpaper, not a white square. */
 html,

@@ -133,6 +133,12 @@ const electronAPI = {
     showHome: () => invoke(REQUEST.MAIN_SHOW_HOME, {}),
     openWebApp: () => invoke(REQUEST.MAIN_OPEN_WEB_APP, {}),
   },
+  analytics: {
+    // Fire-and-forget UI analytics. Renderer callers should not await this;
+    // the main-side client records the event (or no-ops without a key).
+    track: (input: RequestPayloads[typeof REQUEST.ANALYTICS_TRACK]['input']) =>
+      invoke(REQUEST.ANALYTICS_TRACK, input),
+  },
   hotkey: {
     captureBegin: () => invoke(REQUEST.HOTKEY_CAPTURE_BEGIN, {}),
     captureEnd: () => invoke(REQUEST.HOTKEY_CAPTURE_END, {}),

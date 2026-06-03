@@ -977,6 +977,14 @@ function wireIpc(b: IpcBridgeMain): void {
     await electronShell.openExternal(`${cfgRes.config.appUrl}/?sidebar=search`);
     return {};
   });
+  b.handle(REQUEST.ANALYTICS_TRACK, ({ event, properties }) => {
+    // Renderer UI events funnel through the single shell-owned Amplitude
+    // client (§13.3). Input is already validated against the event allow-list
+    // by the IPC layer. Analytics is shell-scoped, so it survives sign-out and
+    // is always available once the app has booted.
+    requireShell().analytics.track(event, properties);
+    return {};
+  });
   b.handle(REQUEST.HOTKEY_CAPTURE_BEGIN, (_input, ctx) => {
     const sender = ctx?.sender as WebContents | undefined;
     hotkeyCaptureWebContents = sender ?? null;

@@ -20,10 +20,25 @@
 
 import { z } from 'zod';
 import { PUSH, REQUEST } from './channels';
+import { ANALYTICS_EVENTS } from './analytics';
 
 const empty = z.object({}).strict();
 
 const permissionGrant = z.enum(['granted', 'denied', 'not_determined', 'unavailable']);
+
+/**
+ * Renderer-forwarded analytics event. `event` must be one of the allow-listed
+ * `ANALYTICS_EVENTS` (an unknown name is rejected as an IpcValidationError).
+ * Properties are primitive-only and string values are length-bounded — the
+ * type system already blocks nested objects, and this guards against a buggy
+ * renderer shipping oversized/transcript-like payloads (no PII, §13.3).
+ */
+const analyticsTrackInput = z.object({
+  event: z.enum(ANALYTICS_EVENTS),
+  properties: z
+    .record(z.union([z.string().max(256), z.number(), z.boolean(), z.null()]))
+    .optional(),
+});
 
 // ─── PUSH schemas ────────────────────────────────────────────────────────────
 
@@ -498,6 +513,7 @@ export const RequestSchemas = {
   [REQUEST.MAIN_SHOW_SESSION]: { input: mainShowSessionInput, output: empty },
   [REQUEST.MAIN_SHOW_HOME]: { input: empty, output: empty },
   [REQUEST.MAIN_OPEN_WEB_APP]: { input: empty, output: empty },
+  [REQUEST.ANALYTICS_TRACK]: { input: analyticsTrackInput, output: empty },
   [REQUEST.DIAGNOSTIC_MEETING_DETECTION_STATUS]: {
     input: empty,
     output: meetingDetectionStatusOutput,

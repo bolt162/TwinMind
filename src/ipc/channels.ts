@@ -12,6 +12,11 @@
  * The schemas in `validators.ts` are imported only by `bridge.main.ts`.
  */
 
+// Renderer-safe analytics types (event allow-list + forward payload) live in
+// their own dependency-free module; re-exported through the IPC contract.
+import type { AnalyticsTrackInput } from './analytics';
+export type { AnalyticsTrackInput } from './analytics';
+
 // ─── Channel name constants ─────────────────────────────────────────────────
 
 export const PUSH = {
@@ -126,6 +131,14 @@ export const REQUEST = {
    * external surface narrow.
    */
   MAIN_OPEN_WEB_APP: 'main.openWebApp',
+  /**
+   * Renderer → main analytics forward. The renderer never talks to Amplitude
+   * directly (§13.3); it forwards a typed event name + primitive-only props
+   * here, and the single main-side `AnalyticsClient` records it. Input is
+   * validated against the `ANALYTICS_EVENTS` allow-list, so an unknown event
+   * name is rejected at the IPC boundary.
+   */
+  ANALYTICS_TRACK: 'analytics.track',
   DIAGNOSTIC_MEETING_DETECTION_STATUS: 'diagnostic.meetingDetectionStatus',
   HOTKEY_CAPTURE_BEGIN: 'hotkey.captureBegin',
   HOTKEY_CAPTURE_END: 'hotkey.captureEnd',
@@ -946,6 +959,7 @@ export interface RequestPayloads {
   [REQUEST.MAIN_SHOW_SESSION]: { input: MainShowSessionInput; output: Empty };
   [REQUEST.MAIN_SHOW_HOME]: { input: Empty; output: Empty };
   [REQUEST.MAIN_OPEN_WEB_APP]: { input: Empty; output: Empty };
+  [REQUEST.ANALYTICS_TRACK]: { input: AnalyticsTrackInput; output: Empty };
   [REQUEST.DIAGNOSTIC_MEETING_DETECTION_STATUS]: {
     input: Empty;
     output: MeetingDetectionStatusOutput;

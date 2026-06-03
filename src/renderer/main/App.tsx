@@ -78,7 +78,7 @@ export function App() {
 
   if (!auth) {
     return (
-      <div className="flex h-screen items-center justify-center bg-zinc-950 text-sm text-zinc-500">
+      <div className="app-bg font-sans flex h-screen items-center justify-center text-sm text-muted-foreground">
         Loading…
       </div>
     );
@@ -98,7 +98,7 @@ export function App() {
   // Authenticated but wizard status not yet fetched.
   if (wizardDone === null) {
     return (
-      <div className="flex h-screen items-center justify-center bg-zinc-950 text-sm text-zinc-500">
+      <div className="app-bg font-sans flex h-screen items-center justify-center text-sm text-muted-foreground">
         Loading…
       </div>
     );
@@ -136,7 +136,7 @@ function AuthedLayout({
   const { settings, loading } = useSettings();
   if (loading || !settings) {
     return (
-      <div className="flex h-screen items-center justify-center bg-zinc-950 text-sm text-zinc-500">
+      <div className="app-bg font-sans flex h-screen items-center justify-center text-sm text-muted-foreground">
         Loading…
       </div>
     );

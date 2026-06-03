@@ -110,6 +110,17 @@ declare global {
         showHome(): Promise<Record<string, never>>;
         openWebApp(): Promise<Record<string, never>>;
       };
+      readonly analytics: {
+        /**
+         * Forward a UI analytics event to the main-side Amplitude client.
+         * Fire-and-forget — callers should not await. Prefer the
+         * `@/lib/analytics` `track()` wrapper, which swallows errors so
+         * analytics can never throw into the UI.
+         */
+        track(
+          input: RequestPayloads['analytics.track']['input'],
+        ): Promise<Record<string, never>>;
+      };
       readonly hotkey: {
         captureBegin(): Promise<Record<string, never>>;
         captureEnd(): Promise<Record<string, never>>;

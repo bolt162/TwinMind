@@ -17,6 +17,7 @@
     "verbatimModuleSyntax": false,
     "baseUrl": ".",
     "paths": {
+      "@/*": ["src/renderer/*"],
       "@core/*": ["src/core/*"],
       "@platform/*": ["src/platform/*"],
       "@ipc/*": ["src/ipc/*"],
