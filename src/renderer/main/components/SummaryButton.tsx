@@ -92,7 +92,7 @@ export function SummaryButton({
   // Light (Notes list) shares one pill chrome for both states. Prominent
   // (SessionDetail, still dark) keeps the original solid/secondary styles.
   const lightPill =
-    'inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-primary/40 bg-card px-3 py-1 text-[13px] font-medium text-primary transition hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-card';
+    'inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-primary/40 bg-card px-2 py-1.5 text-[13px] font-medium text-primary transition hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-card';
   const darkCompleted =
     'inline-flex items-center gap-1 rounded-md border border-zinc-300 bg-white px-2 py-0.5 text-[11px] font-medium text-black transition hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-white';
   const darkSecondary =

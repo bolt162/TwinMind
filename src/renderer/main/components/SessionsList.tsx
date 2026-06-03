@@ -170,9 +170,11 @@ export function SessionsList({ mode, openSession }: SessionsListProps) {
 function NotesPromoBanner() {
   return (
     // Fixed panel height (Figma 146px). The device image keeps its natural
-    // aspect (h-full w-auto, no object-cover crop) so the orange margins stay
-    // intact on both sides and the phone sits at the design's inset.
-    <div className="flex h-[146px] overflow-hidden rounded-2xl border border-card-border bg-card">
+    // aspect (h-full w-auto, no crop) so both orange margins stay intact.
+    // Banner radius is 24px to MATCH the image's baked-in 24px corners — they
+    // then coincide under overflow-hidden, so the panel is flush (no white gap,
+    // and no gradient-behind seam).
+    <div className="flex h-[146px] overflow-hidden rounded-[24px] border border-card-border bg-card">
       {/* space-between pins the title to the top and the button to the bottom,
           matching the Figma 16px insets. */}
       <div className="flex flex-1 flex-col justify-between p-4">
@@ -194,12 +196,7 @@ function NotesPromoBanner() {
           Open on web
         </Button>
       </div>
-      {/* The device image has baked-in rounded corners (transparent); paint the
-          Figma orange radial gradient behind it so those corners read orange,
-          not the white card. The banner's overflow-hidden clips the rest. */}
-      <div className="h-full shrink-0 bg-[radial-gradient(circle_at_27%_34%,#FFCB78_0%,#AF0D00_100%)]">
-        <img src={devicePromoUrl} alt="" aria-hidden className="block h-full w-auto" />
-      </div>
+      <img src={devicePromoUrl} alt="" aria-hidden className="h-full w-auto shrink-0" />
     </div>
   );
 }
@@ -271,7 +268,7 @@ function SessionRow({
       }}
       aria-label={`Open ${session.title ?? `untitled ${session.mode}`}`}
       className={cn(
-        'group relative flex cursor-pointer items-start gap-3 transition-colors',
+        'group relative flex cursor-pointer items-center gap-3 p-4 transition-colors',
         'hover:border-primary/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
       )}
     >
@@ -279,7 +276,7 @@ function SessionRow({
         {isMeeting ? <CaptureNotesBars className="size-4" /> : <Mic className="size-4" />}
       </IconTile>
 
-      <div className="flex min-w-0 flex-1 flex-col gap-2">
+      <div className="flex min-w-0 flex-1 flex-col gap-4">
         <div className="flex min-w-0 items-center gap-2">
           <span className="min-w-0 truncate text-sm font-medium text-foreground">
             {session.title ?? `Untitled ${session.mode}`}
@@ -295,7 +292,7 @@ function SessionRow({
           // Copy + Summary each stopPropagation in their own handlers; the
           // empty meta area still bubbles to the row's onClick.
           <div className="flex items-center justify-between gap-2">
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-3">
               {showCopy && (
                 <CopyMeetingTranscriptListButton
                   sessionId={session.id}

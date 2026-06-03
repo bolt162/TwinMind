@@ -58,7 +58,7 @@ export function CopyMeetingTranscriptListButton({
         data-copied={copied ? 'true' : 'false'}
         onClick={handleCopy}
         disabled={disabled}
-        className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-primary/40 bg-card px-3 py-1 text-[13px] font-medium text-primary transition hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-card"
+        className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-primary/40 bg-card px-2 py-1.5 text-[13px] font-medium text-primary transition hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-card"
         aria-label={copied ? 'Copied' : 'Copy transcript'}
         title={copied ? 'Copied' : 'Copy transcript'}
       >
