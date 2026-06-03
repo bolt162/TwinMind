@@ -61,6 +61,11 @@ export const ANALYTICS_EVENTS = [
   'tab_changed',
   'try_it_field_focused',
   'ask_anything_clicked',
+  // Dictations tab.
+  'dictations_viewed',
+  'dictation_copied',
+  'dictation_deleted',
+  'dictation_retried',
 ] as const;
 
 /** Allowed event names; mirrors §13.3 table. */
