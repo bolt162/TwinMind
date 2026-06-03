@@ -64,30 +64,34 @@ export function DictationPromptField({ value, onApply }: Props) {
         aria-label="Dictation prompt"
         className="h-40 w-full resize-none overflow-y-auto rounded-2xl border border-primary/30 bg-white/90 px-3 py-3 text-sm leading-relaxed text-[#093F5E] outline-none backdrop-blur-xl focus:border-primary/50"
       />
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
+        {/* Apply/Cancel surface on the left only when dirty; the character
+            counter stays right-aligned (Figma). */}
+        <div className="flex gap-2">
+          {dirty && (
+            <>
+              <button
+                type="button"
+                data-testid="dictation-prompt-cancel"
+                onClick={cancel}
+                className="rounded-full border border-primary/40 bg-card px-3 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/5"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="dictation-prompt-apply"
+                onClick={apply}
+                className="rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+              >
+                Apply
+              </button>
+            </>
+          )}
+        </div>
         <span className="text-xs tabular-nums text-[#727588]">
           {text.length} / {MAX_DICTATION_PROMPT_LENGTH}
         </span>
-        {dirty && (
-          <div className="flex gap-2">
-            <button
-              type="button"
-              data-testid="dictation-prompt-cancel"
-              onClick={cancel}
-              className="rounded-full border border-primary/40 bg-card px-3 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/5"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              data-testid="dictation-prompt-apply"
-              onClick={apply}
-              className="rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
-            >
-              Apply
-            </button>
-          </div>
-        )}
       </div>
     </div>
   );

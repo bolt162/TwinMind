@@ -21,7 +21,7 @@ import { useUpdateState, type InstallBlockReason } from '../hooks/useUpdateState
 import { cn } from './cn';
 import { HotkeyCaptureField } from './HotkeyCaptureField';
 import { DictationPromptField } from './DictationPromptField';
-import { FN_ONLY_HOTKEY, type Hotkey } from '@core/hotkey/HotkeyTypes';
+import { FN_ONLY_HOTKEY, formatHotkey, type Hotkey } from '@core/hotkey/HotkeyTypes';
 import { AlertModal } from './AlertModal';
 import { Card } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
@@ -67,6 +67,13 @@ export function SettingsPage() {
   const dictation = (draft.dictation ?? {}) as Record<string, unknown>;
   const notifications = (draft.notifications ?? {}) as Record<string, unknown>;
 
+  // Live hotkey labels woven into the Hotkey-tile descriptions. Dictation's
+  // null means Fn (Globe); the meeting field shows "None" when unset.
+  const primaryHotkey = (hotkeys.primary as Hotkey | null) ?? null;
+  const meetingHotkey = (hotkeys.meeting as Hotkey | null) ?? null;
+  const dictationLabel = primaryHotkey ? formatHotkey(primaryHotkey) : 'Fn';
+  const meetingLabel = meetingHotkey ? formatHotkey(meetingHotkey) : 'None';
+
   return (
     <div className="flex flex-col gap-[26px] pb-2">
       <Section title="Account">
@@ -111,7 +118,7 @@ export function SettingsPage() {
         <h2 className="text-base font-semibold text-primary">Hotkeys</h2>
         <HotkeyTile
           title="Dictation"
-          description="Hold to dictate, double-tap for hands-free (single-tap to stop). Modifier-only (e.g. right ⌥) or modifier + key. A non-Fn hotkey disables the Fn (Globe) shortcut."
+          description={`Hold ${dictationLabel} key for short dictation, double tap for hands free mode`}
           field={
             <HotkeyCaptureField
               value={(hotkeys.primary as Hotkey | null) ?? null}
@@ -124,7 +131,7 @@ export function SettingsPage() {
         />
         <HotkeyTile
           title="Capture notes (meeting)"
-          description="Double-tap to start capturing, single-tap to stop. Default: right ⌥. Always active, but can't match your dictation hotkey."
+          description={`Double-tap ${meetingLabel} key to start capturing, single-tap to stop`}
           field={
             <HotkeyCaptureField
               value={(hotkeys.meeting as Hotkey | null) ?? null}
@@ -577,12 +584,12 @@ function InputDeviceField({
     <div className="flex flex-col gap-2">
       <span className="text-sm font-medium text-[#26283B]">Input device</span>
       <div className="flex items-center gap-3">
-        <div className="relative inline-flex min-w-0 flex-1">
+        <div className="relative w-full max-w-[275px]">
           <select
             data-testid="settings-input-device-select"
             value={value ?? ''}
             onChange={(e) => onChange(e.target.value === '' ? null : e.target.value)}
-            className="h-9 w-full max-w-[275px] appearance-none truncate rounded-full border border-border bg-card pl-3 pr-9 text-sm text-primary outline-none focus:ring-2 focus:ring-ring/40"
+            className="h-9 w-full appearance-none truncate rounded-full border border-border bg-card pl-3 pr-9 text-sm text-primary outline-none focus:ring-2 focus:ring-ring/40"
           >
             <option value="">{autoOptionLabel}</option>
             {builtIn.length > 0 && (
