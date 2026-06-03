@@ -64,7 +64,7 @@ export function Layout({ tab, onTabChange, children }: LayoutProps) {
       {/* Top bar — flush to the top over the hidden title bar. The empty left
           area (under the OS traffic-lights) doubles as the window drag handle;
           interactive children mark themselves no-drag. */}
-      <header className="flex items-center justify-end gap-3 px-5 pt-4 pb-3 [-webkit-app-region:drag]">
+      <header className="flex items-center justify-end gap-3 px-5 pt-4 pb-4 [-webkit-app-region:drag]">
         {/* Renders only when an update is ready; sits left of View All Memories. */}
         <UpdateButton className="[-webkit-app-region:no-drag]" />
         <Button
@@ -84,8 +84,10 @@ export function Layout({ tab, onTabChange, children }: LayoutProps) {
         <img src={logoUrl} alt="TwinMind" className="h-[26px] w-auto shrink-0" />
       </header>
 
-      {/* Tab nav — white segmented pill on a tinted track. */}
-      <nav className="px-5">
+      {/* Tab nav — white segmented pill on a tinted track. Full-bleed bottom
+          divider (1px rgba(11,79,117,0.1)) separates it from the content, per
+          the Figma frame. 16px above + below the pill gives the 32px gaps. */}
+      <nav className="border-b border-primary/10 px-5 pt-4 pb-4">
         <div className="flex items-center gap-1 rounded-full bg-primary/10 p-2">
           {TABS.map(({ id, label, icon: Icon }) => {
             const active = tab === id;
