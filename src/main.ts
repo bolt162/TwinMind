@@ -989,7 +989,7 @@ function wireIpc(b: IpcBridgeMain): void {
   b.handle(REQUEST.MAIN_OPEN_DISCORD, async () => {
     // Fixed invite URL — renderer can't supply one (Settings → Help → Report
     // on Discord). Keeps the open-external surface narrow, like the web-app open.
-    await electronShell.openExternal('https://discord.com/invite/nb9bMfXtGT');
+    await electronShell.openExternal('https://discord.gg/NDQzT4gZnc');
     return {};
   });
   b.handle(REQUEST.ANALYTICS_TRACK, ({ event, properties }) => {
