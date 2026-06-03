@@ -62,7 +62,7 @@ export function DictationPromptField({ value, onApply }: Props) {
         onChange={(e) => setText(e.target.value)}
         spellCheck={false}
         aria-label="Dictation prompt"
-        className="h-40 w-full resize-none overflow-y-auto rounded-2xl border border-primary/30 bg-white/90 px-3 py-3 text-sm leading-relaxed text-[#093F5E] outline-none backdrop-blur-xl focus:border-primary/50"
+        className="h-[100px] w-full resize-none overflow-y-auto rounded-2xl border border-primary/30 bg-white/90 px-3 py-3 text-sm font-medium leading-snug text-[#093F5E] outline-none backdrop-blur-xl focus:border-primary/50"
       />
       <div className="flex items-center justify-between gap-2">
         {/* Apply/Cancel surface on the left only when dirty; the character

@@ -589,7 +589,7 @@ function InputDeviceField({
             data-testid="settings-input-device-select"
             value={value ?? ''}
             onChange={(e) => onChange(e.target.value === '' ? null : e.target.value)}
-            className="h-9 w-full appearance-none truncate rounded-full border border-border bg-card pl-3 pr-9 text-sm text-primary outline-none focus:ring-2 focus:ring-ring/40"
+            className="h-9 w-full appearance-none truncate rounded-full border border-border bg-card pl-3 pr-9 text-sm font-medium text-primary outline-none focus:ring-2 focus:ring-ring/40"
           >
             <option value="">{autoOptionLabel}</option>
             {builtIn.length > 0 && (
@@ -990,7 +990,7 @@ function AccountCard() {
           data-testid="sign-out-button"
           onClick={handleSignOut}
           disabled={busy}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#CB0000]/30 bg-card px-3 py-1.5 text-xs font-semibold text-[#CB0000] transition-colors hover:bg-[#CB0000]/5 disabled:opacity-40"
+          className="inline-flex shrink-0 items-center gap-1.5 px-1 py-1 text-xs font-semibold text-[#CB0000] transition-opacity hover:opacity-70 disabled:opacity-40"
         >
           <LogOut className="size-3.5" />
           {busy ? 'Signing out…' : 'Sign Out'}

@@ -17,7 +17,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pencil } from 'lucide-react';
+import { PencilLine } from 'lucide-react';
 import {
   formatHotkey,
   hotkeysEqual,
@@ -223,15 +223,15 @@ export function HotkeyCaptureField({
           onClick={beginListening}
           data-testid={testId}
           title="Click to change"
-          // Figma keycap: 3D keytop — white→#E7E7E7 gradient, inset highlight,
-          // soft drop shadow, with the binding label + an edit (pencil) glyph.
-          className="flex h-14 min-w-[140px] items-center justify-center gap-2 rounded-md border border-black/25 bg-gradient-to-b from-white to-[#E7E7E7] px-4 shadow-[inset_0_2px_1px_rgba(255,255,255,0.9),0_1px_2px_rgba(0,0,0,0.12)] transition-colors hover:to-[#dedede]"
+          // Figma keycap: fixed 180×60 3D keytop — white→#E7E7E7 gradient, inset
+          // highlight, soft drop shadow, with the binding label + edit-3 glyph.
+          className="flex h-[60px] w-[180px] items-center justify-center gap-2 rounded-md border border-black/25 bg-gradient-to-b from-white to-[#E7E7E7] px-4 shadow-[inset_0_2px_1px_rgba(255,255,255,0.9),0_1px_2px_rgba(0,0,0,0.12)] transition-colors hover:to-[#dedede]"
         >
           <span className="text-[15px] font-medium tracking-wide text-black">{displayValue}</span>
-          <Pencil className="size-4 text-black/40" />
+          <PencilLine className="size-4 text-black/40" />
         </button>
       ) : (
-        <div className="flex h-14 min-w-[140px] items-center justify-center gap-2 rounded-md border border-primary/40 bg-primary/5 px-4 text-sm text-primary">
+        <div className="flex h-[60px] w-[180px] items-center justify-center gap-2 rounded-md border border-primary/40 bg-primary/5 px-4 text-sm text-primary">
           <span className="inline-block size-2 animate-pulse rounded-full bg-primary" />
           Press your hotkey…
           <button
