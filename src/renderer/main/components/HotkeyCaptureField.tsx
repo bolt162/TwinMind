@@ -225,7 +225,7 @@ export function HotkeyCaptureField({
           title="Click to change"
           // Figma keycap: fixed 180×60 3D keytop — white→#E7E7E7 gradient, inset
           // highlight, soft drop shadow, with the binding label + edit-3 glyph.
-          className="flex h-[60px] w-[180px] items-center justify-center gap-2 rounded-md border border-black/25 bg-gradient-to-b from-white to-[#E7E7E7] px-4 shadow-[inset_0_2px_1px_rgba(255,255,255,0.9),0_1px_2px_rgba(0,0,0,0.12)] transition-colors hover:to-[#dedede]"
+          className="flex h-[60px] w-[180px] items-center justify-between gap-2 rounded-md border border-black/25 bg-gradient-to-b from-white to-[#E7E7E7] px-4 shadow-[inset_0_2px_1px_rgba(255,255,255,0.9),0_1px_2px_rgba(0,0,0,0.12)] transition-colors hover:to-[#dedede]"
         >
           <span className="text-[15px] font-medium tracking-wide text-black">{displayValue}</span>
           <PencilLine className="size-4 text-black/40" />

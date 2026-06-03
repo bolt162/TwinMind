@@ -1,22 +1,29 @@
 /**
- * SignInScreen — gates the entire app when no user is signed in.
+ * SignInScreen — gates the entire app when no user is signed in (Figma light
+ * "Signin" / "Signin-loading" designs).
  *
- * Architecture: sign-in is OUTSIDE the onboarding wizard. Signing out
- * returns here, but does NOT rewind the wizard — permissions are
- * machine-scoped, so a user who has already finished onboarding doesn't
- * see those steps again on the next sign-in.
+ * Architecture: sign-in is OUTSIDE the onboarding wizard. Signing out returns
+ * here, but does NOT rewind the wizard — permissions are machine-scoped, so a
+ * user who has already finished onboarding doesn't see those steps again on the
+ * next sign-in.
  *
  * UX:
- *   - Single "Sign in" button — Google's account chooser handles
- *     disambiguation, so we don't pin a hint email to the URL (avoids
- *     forcing a particular Google account and gives the user a clear way
- *     to switch). The local user directory (auth.listUsers) keeps tracking
- *     previous sign-ins for backend/identity bookkeeping, just no longer
- *     surfaced as "Continue as" chips here.
- *   - If the backend env is unconfigured, show the missing-var list.
+ *   - A single photo-card with the Google CTA ("Sign in to continue").
+ *     Google's account chooser handles disambiguation, so we don't pin a hint
+ *     email to the URL.
+ *   - While the loopback flow is open, the CTA reads "Opening browser…" and a
+ *     "Cancel" pill appears (aborts the 120 s loopback so the user isn't stuck).
+ *   - If the backend env is unconfigured, the missing-var list is surfaced as a
+ *     diagnostics banner.
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import logoUrl from '@/assets/home/twinmind-logo.svg';
+import googleUrl from '@/assets/onboarding/google.svg';
+import logoWhiteUrl from '@/assets/onboarding/twinmind-logo-white.svg';
+import { GlassPhotoCard } from '@/components/ui/glass-photo-card';
+import { OnboardingCardButton } from '@/components/ui/onboarding-card-button';
+import { track } from '@/lib/analytics';
 
 interface SignInScreenProps {
   /** Names of env vars the backend needs but doesn't have. Null when config is fine. */
@@ -29,7 +36,13 @@ export function SignInScreen({ configMissing }: SignInScreenProps) {
 
   const configBroken = configMissing && configMissing.length > 0;
 
+  // One view event per mount — the "Sign-in shown" signal.
+  useEffect(() => {
+    track('sign_in_viewed');
+  }, []);
+
   const handleSignIn = async () => {
+    track('sign_in_clicked');
     setBusy(true);
     setError(null);
     try {
@@ -51,70 +64,85 @@ export function SignInScreen({ configMissing }: SignInScreenProps) {
     }
   };
 
+  const handleCancel = () => {
+    track('sign_in_cancel_clicked');
+    void window.electronAPI.auth.cancelSignIn().catch(() => {});
+  };
+
   return (
     <div
       data-testid="sign-in-screen"
-      className="flex min-h-screen items-center justify-center bg-zinc-950 p-8 text-zinc-100"
+      className="app-bg-dim font-sans antialiased flex h-screen flex-col text-foreground"
     >
-      <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900/60 p-8 shadow-2xl">
-        <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">
-          Welcome to TwinMind
-        </h1>
-        <p className="mt-2 text-sm text-zinc-400">
-          Sign in to start dictating and recording meetings. Your recordings stay private
-          to your account — different sign-ins on this Mac never share data.
-        </p>
+      {/* Top bar — flush over the hidden macOS title bar (OS draws the
+          traffic-lights top-left). The whole bar is the window drag handle. */}
+      <header className="flex items-center justify-end px-5 pt-4 pb-4 [-webkit-app-region:drag]">
+        <img src={logoUrl} alt="TwinMind" className="h-[26px] w-auto shrink-0" />
+      </header>
 
-        {configBroken ? (
-          <div className="mt-6 rounded-lg border border-amber-900/40 bg-amber-950/30 p-4 text-xs text-amber-200">
-            <div className="font-medium">Backend not configured.</div>
-            <div className="mt-1 text-amber-300/80">Missing environment variables:</div>
-            <ul className="mt-2 list-disc pl-5 font-mono text-amber-100">
-              {configMissing!.map((name) => (
-                <li key={name}>{name}</li>
-              ))}
-            </ul>
+      <main className="flex flex-1 items-center justify-center px-6 pb-10">
+        <GlassPhotoCard className="flex flex-col items-center gap-[62px] px-4 pt-[62px] pb-8">
+          <div className="flex flex-col items-center gap-8">
+            <img src={logoWhiteUrl} alt="TwinMind" className="h-[48px] w-20" />
+            <div className="flex flex-col items-center gap-4 text-center">
+              <h1 className="font-serif text-[36px] leading-none text-white">
+                Welcome to TwinMind
+              </h1>
+              <p className="text-sm leading-[140%] text-[#9FA6B5]">
+                Sign in to dictate and record meetings.
+                <br />
+                Everything stays private to your account.
+              </p>
+            </div>
           </div>
-        ) : null}
 
-        <button
-          type="button"
-          data-testid="sign-in-button"
-          onClick={handleSignIn}
-          disabled={busy || !!configBroken}
-          className="mt-6 w-full rounded-lg bg-zinc-50 px-4 py-2.5 text-sm font-medium text-zinc-950 transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:bg-zinc-700 disabled:text-zinc-400"
-        >
-          {busy ? 'Opening browser…' : 'Sign in'}
-        </button>
+          <div className="flex w-full flex-col items-center gap-4">
+            <OnboardingCardButton
+              data-testid="sign-in-button"
+              onClick={handleSignIn}
+              disabled={busy || !!configBroken}
+              icon={
+                busy ? undefined : <img src={googleUrl} alt="" aria-hidden className="size-5" />
+              }
+            >
+              {busy ? 'Opening browser…' : 'Sign in to continue'}
+            </OnboardingCardButton>
 
-        {busy ? (
-          // The 120 s loopback timeout is generous on purpose (2FA + slow
-          // typing should fit), but a user who got distracted shouldn't have
-          // to wait the full window. Cancel aborts the loopback server and
-          // lets signIn() resolve with `error: 'cancelled'`; the existing
-          // finally clause then re-enables the form.
-          <button
-            type="button"
-            data-testid="sign-in-cancel-button"
-            onClick={() => {
-              void window.electronAPI.auth.cancelSignIn().catch(() => {});
-            }}
-            className="mt-2 w-full rounded-lg border border-zinc-800 px-4 py-2 text-xs text-zinc-400 transition hover:border-zinc-700 hover:bg-zinc-900 hover:text-zinc-200"
-          >
-            Cancel
-          </button>
-        ) : null}
+            {busy ? (
+              // The 120 s loopback timeout is generous (2FA + slow typing), but
+              // a distracted user shouldn't have to wait it out. Cancel aborts
+              // the loopback server; signIn() then resolves `cancelled` and the
+              // finally clause re-enables the form.
+              <button
+                type="button"
+                data-testid="sign-in-cancel-button"
+                onClick={handleCancel}
+                className="flex h-[58px] w-full max-w-[366px] items-center justify-center rounded-full border border-white/40 bg-white/20 text-[18px] font-medium text-white transition-colors hover:bg-white/30 [-webkit-app-region:no-drag]"
+              >
+                Cancel
+              </button>
+            ) : null}
 
-        {error ? (
-          <div className="mt-4 rounded-md border border-rose-900/40 bg-rose-950/30 p-3 text-xs text-rose-200">
-            {error}
+            {configBroken ? (
+              <div className="w-full max-w-[366px] rounded-xl border border-amber-300/40 bg-black/40 p-4 text-xs text-amber-200 backdrop-blur-sm">
+                <div className="font-medium">Backend not configured.</div>
+                <div className="mt-1 text-amber-300/80">Missing environment variables:</div>
+                <ul className="mt-2 list-disc pl-5 font-mono text-amber-100">
+                  {configMissing!.map((name) => (
+                    <li key={name}>{name}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {error ? (
+              <div className="w-full max-w-[366px] rounded-xl border border-rose-300/40 bg-black/40 p-3 text-xs text-rose-200 backdrop-blur-sm">
+                {error}
+              </div>
+            ) : null}
           </div>
-        ) : null}
-
-        <p className="mt-6 text-xs text-zinc-500">
-          We use Google for sign-in only. You can sign out at any time from Settings.
-        </p>
-      </div>
+        </GlassPhotoCard>
+      </main>
     </div>
   );
 }

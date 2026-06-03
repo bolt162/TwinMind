@@ -15,6 +15,10 @@
    unaffected. */
 @theme {
   --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  /* Display serif for the onboarding / sign-in photo-card headings (Figma:
+     "Welcome to TwinMind", "You're all set"). Tailwind v4 turns this into the
+     `font-serif` utility. */
+  --font-serif: 'Instrument Serif', ui-serif, Georgia, 'Times New Roman', serif;
 
   /* Surfaces + text */
   --color-background: #fffaef; /* warm cream base of the window gradient */
@@ -66,6 +70,14 @@
 
 .app-bg {
   background-image: var(--app-gradient);
+}
+
+/* Dimmed variant for the Welcome-to-TwinMind photo-card screens (sign-in,
+   welcome). The Figma frames composite a 20% black wash over the gradient,
+   muting it so the dark photo card sits on a calmer backdrop. The permission /
+   hotkey screens keep the bright `.app-bg`. */
+.app-bg-dim {
+  background-image: linear-gradient(rgba(0, 0, 0, 0.2), rgba(0, 0, 0, 0.2)), var(--app-gradient);
 }
 
 .ai-text {

@@ -21,7 +21,7 @@ import { Button } from '@/components/ui/button';
 import { IconTile } from '@/components/ui/icon-tile';
 import { MetaLine } from '@/components/ui/meta-line';
 import { LiveBadge } from '@/components/ui/live-badge';
-import { CaptureNotesBars } from '@/components/icons/capture-notes-bars';
+import { AudioBars } from '@/components/icons/audio-bars';
 import { track } from '@/lib/analytics';
 
 interface Props {
@@ -95,7 +95,7 @@ function SessionHeader({ data }: { data: NonNullable<ReturnType<typeof useSessio
   return (
     <Card className="flex items-center gap-3 shadow-[4px_4px_32px_0_rgba(128,115,107,0.12)]">
       <IconTile className="size-12 rounded-xl">
-        {isMeeting ? <CaptureNotesBars className="size-4" /> : <Mic className="size-4" />}
+        {isMeeting ? <AudioBars className="size-4" /> : <Mic className="size-4" />}
       </IconTile>
       <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1.5">

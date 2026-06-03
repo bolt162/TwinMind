@@ -24,7 +24,7 @@ import { cn } from './cn';
 import { ArrowUpRight, Home, Mic, Settings as SettingsIcon } from 'lucide-react';
 import { UpdateButton } from './UpdateButton';
 import { Button } from '@/components/ui/button';
-import { CaptureNotesBars } from '@/components/icons/capture-notes-bars';
+import { AudioBars } from '@/components/icons/audio-bars';
 import { track } from '@/lib/analytics';
 import logoUrl from '@/assets/home/twinmind-logo.svg';
 import sparkleUrl from '@/assets/home/sparkle.svg';
@@ -46,9 +46,9 @@ const TABS: ReadonlyArray<{
   { id: 'dictations', label: 'Dictations', icon: Mic },
   // Tab id stays 'meetings' for IPC stability (NAVIGATE_TAB etc.); only the
   // user-visible label + icon changed — same pattern as Home being 'recording'.
-  // Icon is the vertical "capture notes" equalizer bars (matches Figma + the
-  // HUD's Capture Notes button), not a horizontal align glyph.
-  { id: 'meetings', label: 'Notes', icon: CaptureNotesBars },
+  // Icon is the airy three-stroke audio mark (shared with the audio-capture
+  // onboarding card + Settings system-audio row).
+  { id: 'meetings', label: 'Notes', icon: AudioBars },
   { id: 'settings', label: 'Settings', icon: SettingsIcon },
 ];
 

@@ -9,13 +9,13 @@
 import { useEffect, useState } from 'react';
 import {
   Mic,
-  Radio,
   Accessibility as AccessibilityIcon,
   Bell,
   LogOut,
   RefreshCw,
   ChevronDown,
 } from 'lucide-react';
+import { AudioBars } from '@/components/icons/audio-bars';
 import { useSettings } from '../hooks/useSettings';
 import { useUpdateState, type InstallBlockReason } from '../hooks/useUpdateState';
 import { cn } from './cn';
@@ -860,7 +860,7 @@ function SystemAudioRow() {
 
   return (
     <PermissionRow
-      icon={<Radio className="size-5" />}
+      icon={<AudioBars className="size-5" />}
       title="System audio capture"
       description="Lets meeting mode hear the other side of a Zoom or Meet call."
       pill={pill}

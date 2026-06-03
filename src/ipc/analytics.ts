@@ -55,6 +55,22 @@ export const ANALYTICS_EVENTS = [
   'error_occurred',
 
   // ─── Renderer UI events (forwarded via the analytics.track IPC) ──────────
+  // Sign-in gate (SignInScreen). Added with the Figma light-UI migration.
+  'sign_in_viewed',
+  'sign_in_clicked',
+  'sign_in_cancel_clicked',
+  // Onboarding wizard (OnboardingFlow). `step` carries the wizard step name
+  // (welcome | mic | audioCapture | accessibility | hotkey); `kind` carries the
+  // permission (mic | audioCapture | accessibility). Mirrors the main-side
+  // `onboarding_step_completed` / `permission_requested` from the UI side.
+  'onboarding_step_viewed',
+  'onboarding_get_started_clicked',
+  'onboarding_permission_enable_clicked',
+  'onboarding_permission_granted',
+  'onboarding_next_clicked',
+  'onboarding_hotkey_changed',
+  'onboarding_all_set_shown',
+  'onboarding_completed',
   // Home / main-window shell. Added with the Figma light-UI migration.
   'home_viewed',
   'view_all_memories_clicked',

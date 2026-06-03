@@ -23,7 +23,7 @@ import { Button } from '@/components/ui/button';
 import { IconTile } from '@/components/ui/icon-tile';
 import { MetaLine } from '@/components/ui/meta-line';
 import { LiveBadge } from '@/components/ui/live-badge';
-import { CaptureNotesBars } from '@/components/icons/capture-notes-bars';
+import { AudioBars } from '@/components/icons/audio-bars';
 import { track } from '@/lib/analytics';
 import devicePromoUrl from '@/assets/notes/notes-promo-device.png';
 
@@ -275,7 +275,7 @@ function SessionRow({
       )}
     >
       <IconTile>
-        {isMeeting ? <CaptureNotesBars className="size-4" /> : <Mic className="size-4" />}
+        {isMeeting ? <AudioBars className="size-4" /> : <Mic className="size-4" />}
       </IconTile>
 
       <div className="flex min-w-0 flex-1 flex-col gap-4">
