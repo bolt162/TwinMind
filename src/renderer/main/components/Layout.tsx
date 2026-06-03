@@ -116,8 +116,11 @@ export function Layout({ tab, onTabChange, children }: LayoutProps) {
 
       <main className="flex-1 overflow-y-auto px-5 pt-4 pb-2">{children}</main>
 
-      {/* Global bottom bar — fades content out beneath it, opens the web app. */}
-      <footer className="bg-gradient-to-t from-background via-background to-transparent px-4 pt-4 pb-4">
+      {/* Global bottom bar — fades content out beneath it, opens the web app.
+          White fade (Figma "Bottom Bar" fill): solid white at the bottom up to
+          63%, fading to transparent by 98%. Taller top padding gives the fade
+          room to mask scrolling content above the pill. */}
+      <footer className="bg-[linear-gradient(0deg,#FFFFFF_63%,rgba(255,255,255,0)_98%)] px-4 pt-8 pb-4">
         <button
           type="button"
           data-testid="ask-anything-button"
