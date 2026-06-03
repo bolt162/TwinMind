@@ -9,7 +9,7 @@
  * Notes tab also shows a promo banner pointing at the web/mobile apps.
  */
 
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { Trash2, Mic, RotateCw } from 'lucide-react';
 import type { OpenSessionRequest } from '../App';
 import { useSessions, type SessionListItem } from '../hooks/useSessions';
@@ -173,10 +173,12 @@ function NotesPromoBanner() {
     // aspect (h-full w-auto, no object-cover crop) so the orange margins stay
     // intact on both sides and the phone sits at the design's inset.
     <div className="flex h-[146px] overflow-hidden rounded-2xl border border-card-border bg-card">
-      <div className="flex flex-1 flex-col justify-center gap-3 p-4">
+      {/* space-between pins the title to the top and the button to the bottom,
+          matching the Figma 16px insets. */}
+      <div className="flex flex-1 flex-col justify-between p-4">
         <div>
           <h3 className="text-base font-semibold text-primary">View notes across every device</h3>
-          <p className="mt-1 text-xs text-[#727588]">
+          <p className="mt-2 text-xs text-[#727588]">
             Capture on mobile, desktop or apple watch and ask ChatGPT, Gemini, &amp; Claude
           </p>
         </div>
@@ -192,7 +194,12 @@ function NotesPromoBanner() {
           Open on web
         </Button>
       </div>
-      <img src={devicePromoUrl} alt="" aria-hidden className="h-full w-auto shrink-0" />
+      {/* The device image has baked-in rounded corners (transparent); paint the
+          Figma orange radial gradient behind it so those corners read orange,
+          not the white card. The banner's overflow-hidden clips the rest. */}
+      <div className="h-full shrink-0 bg-[radial-gradient(circle_at_27%_34%,#FFCB78_0%,#AF0D00_100%)]">
+        <img src={devicePromoUrl} alt="" aria-hidden className="block h-full w-auto" />
+      </div>
     </div>
   );
 }
@@ -240,13 +247,12 @@ function SessionRow({
   const showCopy = isMeeting;
   const showActionsRow = showSummary || showCopy;
 
-  const meta =
-    `${startedAt.toLocaleDateString()} · ${startedAt.toLocaleTimeString([], {
-      hour: 'numeric',
-      minute: '2-digit',
-    })}` +
-    (durationSec !== null ? ` · ${formatDuration(durationSec)}` : '') +
-    (session.status === 'paused_by_sleep' ? ' · paused by sleep' : '');
+  const metaParts = [
+    startedAt.toLocaleDateString(),
+    startedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
+  ];
+  if (durationSec !== null) metaParts.push(formatDuration(durationSec));
+  if (session.status === 'paused_by_sleep') metaParts.push('paused by sleep');
 
   return (
     <Card
@@ -265,7 +271,7 @@ function SessionRow({
       }}
       aria-label={`Open ${session.title ?? `untitled ${session.mode}`}`}
       className={cn(
-        'group flex cursor-pointer items-start gap-3 transition-colors',
+        'group relative flex cursor-pointer items-start gap-3 transition-colors',
         'hover:border-primary/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
       )}
     >
@@ -306,15 +312,17 @@ function SessionRow({
                 />
               )}
             </div>
-            <div className="min-w-0 truncate text-xs text-[#727588]">{meta}</div>
+            <MetaLine parts={metaParts} className="min-w-0 overflow-hidden" />
           </div>
         ) : (
-          <div className="truncate text-xs text-[#727588]">{meta}</div>
+          <MetaLine parts={metaParts} />
         )}
       </div>
 
-      {/* Hover-revealed retry + delete, top-right of the card. */}
-      <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+      {/* Hover-revealed retry + delete. Positioned absolutely so they reserve
+          no layout space — the meta then sits flush to the card's right edge
+          (Figma right-aligned date). Non-interactive until hover. */}
+      <div className="absolute right-3 top-3 flex items-center gap-1 opacity-0 transition-opacity pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100">
         {hasFailures && (
           <Button
             variant="pill"
@@ -376,14 +384,32 @@ function deleteModalCopy(
 }
 
 /**
- * Format a captured-audio length for the row's meta line, matching the Figma
- * "1h 35m" style: hours+minutes past an hour, "Xm" for whole minutes, and
- * "Xs" only for sub-minute clips.
+ * Meta line — "date · time · length" with 5px round dots between the parts
+ * (Figma ellipse separators, #727588), 8px spacing.
+ */
+function MetaLine({ parts, className }: { parts: string[]; className?: string }) {
+  return (
+    <div className={cn('flex items-center gap-2 text-xs text-[#727588]', className)}>
+      {parts.map((p, i) => (
+        <Fragment key={p}>
+          {i > 0 && <span className="size-[5px] shrink-0 rounded-full bg-current" aria-hidden />}
+          <span className="whitespace-nowrap">{p}</span>
+        </Fragment>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Format a captured-audio length for the row's meta line. Past an hour it reads
+ * "1h 35m" (Figma); under an hour it keeps seconds so a 1m46s clip reads
+ * "1m 46s" rather than dropping to "1m".
  */
 function formatDuration(sec: number): string {
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
   if (h > 0) return m === 0 ? `${h}h` : `${h}h ${m}m`;
-  if (m > 0) return `${m}m`;
+  if (m > 0) return s === 0 ? `${m}m` : `${m}m ${s}s`;
   return `${sec}s`;
 }
