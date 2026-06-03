@@ -1,10 +1,12 @@
 /**
  * Layout — top-level shell for the main window (Figma light design).
  *
- * Three stacked regions over the app gradient:
- *   1. Top bar     — "View all memories" pill + TwinMind logo, right-aligned.
- *                    The macOS traffic-lights at top-left are OS-drawn; we
- *                    leave that corner empty rather than render fake dots.
+ * Four stacked regions over the app gradient:
+ *   1. Top bar     — sits flush at y=0 over a hidden macOS title bar. The OS
+ *                    traffic-lights overlay the top-left; "View all memories"
+ *                    + the TwinMind logo are right-aligned on the same row.
+ *                    The whole bar is a drag region (the window has no title
+ *                    bar to grab); interactive children opt out via no-drag.
  *   2. Tab nav     — a white segmented pill (Home / Dictations / Notes /
  *                    Settings) sitting on a tinted track.
  *   3. Content     — the active tab, scrolling under a sticky bottom bar.
@@ -19,7 +21,7 @@
 
 import type { ComponentType, ReactNode } from 'react';
 import { cn } from './cn';
-import { AlignRight, ArrowUpRight, Home, Mic, Settings as SettingsIcon } from 'lucide-react';
+import { ArrowUpRight, Home, Mic, Settings as SettingsIcon } from 'lucide-react';
 import { UpdateButton } from './UpdateButton';
 import { Button } from '@/components/ui/button';
 import { track } from '@/lib/analytics';
@@ -43,7 +45,9 @@ const TABS: ReadonlyArray<{
   { id: 'dictations', label: 'Dictations', icon: Mic },
   // Tab id stays 'meetings' for IPC stability (NAVIGATE_TAB etc.); only the
   // user-visible label + icon changed — same pattern as Home being 'recording'.
-  { id: 'meetings', label: 'Notes', icon: AlignRight },
+  // Icon is the vertical "capture notes" equalizer bars (matches Figma + the
+  // HUD's Capture Notes button), not a horizontal align glyph.
+  { id: 'meetings', label: 'Notes', icon: CaptureNotesBars },
   { id: 'settings', label: 'Settings', icon: SettingsIcon },
 ];
 
@@ -55,12 +59,14 @@ export function Layout({ tab, onTabChange, children }: LayoutProps) {
   return (
     <div
       data-testid="app-layout"
-      className="app-bg font-sans flex h-screen flex-col text-foreground"
+      className="app-bg font-sans antialiased flex h-screen flex-col text-foreground"
     >
-      {/* Top bar — left corner reserved for OS traffic-lights; actions right. */}
-      <header className="flex items-center justify-end gap-3 px-5 py-4">
+      {/* Top bar — flush to the top over the hidden title bar. The empty left
+          area (under the OS traffic-lights) doubles as the window drag handle;
+          interactive children mark themselves no-drag. */}
+      <header className="flex items-center justify-end gap-3 px-5 pt-4 pb-3 [-webkit-app-region:drag]">
         {/* Renders only when an update is ready; sits left of View All Memories. */}
-        <UpdateButton />
+        <UpdateButton className="[-webkit-app-region:no-drag]" />
         <Button
           variant="outline"
           size="sm"
@@ -69,7 +75,7 @@ export function Layout({ tab, onTabChange, children }: LayoutProps) {
             track('view_all_memories_clicked');
             openWebApp();
           }}
-          className="h-9 gap-1 rounded-full border-primary/40 px-3 text-[13px] font-medium text-primary hover:bg-primary/5"
+          className="h-9 gap-1 rounded-full border-primary/40 px-3 text-[13px] font-medium text-primary hover:bg-primary/5 [-webkit-app-region:no-drag]"
           aria-label="View all memories on the web"
         >
           View all memories
@@ -94,10 +100,8 @@ export function Layout({ tab, onTabChange, children }: LayoutProps) {
                   onTabChange(id);
                 }}
                 className={cn(
-                  'flex h-9 flex-1 items-center justify-center gap-1.5 rounded-full px-4 text-sm font-medium transition-colors',
-                  active
-                    ? 'bg-card text-primary shadow-sm'
-                    : 'text-primary/70 hover:text-primary',
+                  'flex h-9 flex-1 items-center justify-center gap-1.5 rounded-full px-4 text-sm font-medium text-primary transition-colors',
+                  active ? 'bg-card shadow-sm' : 'hover:bg-card/60',
                 )}
               >
                 <Icon className="size-4" />
@@ -134,5 +138,24 @@ export function Layout({ tab, onTabChange, children }: LayoutProps) {
         </button>
       </footer>
     </div>
+  );
+}
+
+/**
+ * Three vertical bars (short-tall-short) — the "capture notes" equalizer mark,
+ * matching the Figma Notes tab and the HUD's Capture Notes button. `bg-current`
+ * so the bars inherit the tab's text color. Sized by the `className` the nav
+ * passes (size-4) to match the other tab icons' footprint.
+ */
+function CaptureNotesBars({ className }: { className?: string }) {
+  return (
+    <span
+      className={cn('inline-flex shrink-0 items-center justify-center gap-[1.5px]', className)}
+      aria-hidden
+    >
+      <span className="block w-[1.5px] rounded-full bg-current" style={{ height: 7 }} />
+      <span className="block w-[1.5px] rounded-full bg-current" style={{ height: 13 }} />
+      <span className="block w-[1.5px] rounded-full bg-current" style={{ height: 7 }} />
+    </span>
   );
 }

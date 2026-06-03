@@ -500,7 +500,16 @@ function createMainWindow(): BrowserWindow {
     minWidth: 540,
     minHeight: 810,
     show: false,
-    backgroundColor: '#09090b',
+    // Light window background (top of the app gradient) so resize/launch never
+    // flashes dark behind the renderer's `.app-bg`.
+    backgroundColor: '#D2ECF1',
+    // Hide the macOS title bar but keep the traffic-lights, overlaid on the
+    // renderer's transparent top bar (Figma design). The renderer's <header>
+    // is a -webkit-app-region:drag handle so the window stays draggable without
+    // a title bar. `trafficLightPosition` vertically centers the lights with
+    // that top-bar row.
+    titleBarStyle: 'hidden',
+    trafficLightPosition: { x: 20, y: 28 },
     webPreferences: {
       preload: PRELOAD_PATH,
       contextIsolation: true,
