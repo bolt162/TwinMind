@@ -72,6 +72,15 @@ export function HudApp() {
   const [mode, setMode] = useState<RecordingMode>('idle');
   const [txState, setTxState] = useState<TranscriptionUiState>({ kind: 'idle' });
   const [hovered, setHovered] = useState(false);
+  // Per-button hover, used ONLY to drive the hotkey tooltips (which hotkey
+  // hint to surface). Distinct from the group-level `hovered` above, which
+  // governs flank visibility: `hovered` is true whenever ANY of the three
+  // buttons is under the cursor, so it can't tell the meeting pill apart from
+  // the Dictate flank. These two track the specific element so the right
+  // tooltip shows (meeting hotkey over the Capture Notes pill, dictation
+  // hotkey over the Dictate button).
+  const [pillTipOpen, setPillTipOpen] = useState(false);
+  const [dictTipOpen, setDictTipOpen] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [deviceLost, setDeviceLost] = useState<DeviceLostState | null>(null);
   /**
@@ -462,6 +471,24 @@ export function HudApp() {
     visual !== 'processing' &&
     visual !== 'busy' &&
     visual !== 'copiedToast';
+  // The pills only represent their START actions (meeting / dictation) in the
+  // idle + hover-idle states. We gate the hotkey tooltips on this so hovering
+  // the pill while it's a recording / processing / banner surface never shows
+  // a "start" hotkey hint that the user can't act on. (Recording is excluded
+  // explicitly — it's NOT covered by `hoverButtonsVisible`'s exclusions.)
+  const startAffordanceActive =
+    !bannerVisible &&
+    !isRecording &&
+    visual !== 'processing' &&
+    visual !== 'busy' &&
+    visual !== 'copiedToast';
+  // Tooltip visibility: only when the specific element is hovered, the pills
+  // are in their start state, and there's actually a hotkey to show. The
+  // dictation hotkey defaults to "Fn" so it's always present; the meeting
+  // hotkey can be unset (signed out / no binding) → no tooltip.
+  const meetingTooltipVisible =
+    pillTipOpen && startAffordanceActive && meetingHotkeyLabel != null;
+  const dictateTooltipVisible = dictTipOpen && startAffordanceActive;
 
   // Notify main of the current visual state. Main uses this to decide
   // whether to shift the HUD window so larger states (banner: 400 × 100)
@@ -608,6 +635,46 @@ export function HudApp() {
         edge — same intent the old flex-row-reverse had.
       */}
       <div className="relative flex items-center">
+      {/*
+        Hover bridges. The flanks (Home / Dictate) are absolute, separated from
+        the center pill by an 8px transparent gap (`mr-2` / `ml-2`). That gap is
+        not a DOM element, so the cursor pausing in it used to fire the group's
+        `mouseleave` grace timer and collapse the expansion. These two spans
+        fill the left + right gaps so the cursor stays "inside" a hover element
+        while traversing between buttons. They are intentionally only as TALL as
+        the button band (`h-8`, vertically centered) — moving the cursor ABOVE
+        or BELOW the buttons leaves the bridge and collapses, exactly as
+        requested. One per side covers both gaps regardless of the near-edge
+        Home/Dictate swap. `data-hud-interactive` keeps the band non-click-
+        through (no ignore flicker mid-traversal). Rendered only while the
+        flanks are visible.
+      */}
+      {hoverButtonsVisible && (
+        <>
+          <span
+            aria-hidden
+            data-hud-interactive="true"
+            onMouseEnter={() => setGroupHovered(true)}
+            onMouseLeave={() => setGroupHovered(false)}
+            className="absolute right-full top-1/2 h-8 w-2 -translate-y-1/2"
+          />
+          <span
+            aria-hidden
+            data-hud-interactive="true"
+            onMouseEnter={() => setGroupHovered(true)}
+            onMouseLeave={() => setGroupHovered(false)}
+            className="absolute left-full top-1/2 h-8 w-2 -translate-y-1/2"
+          />
+        </>
+      )}
+      {/*
+        Meeting ("Capture Notes") hotkey tooltip — a small label floating above
+        the center pill, shown while the pill is hovered in its start state.
+        Centered on the pill (= window center) so even long bindings have room.
+      */}
+      {meetingHotkeyLabel && (
+        <HudTooltip label={meetingHotkeyLabel} visible={meetingTooltipVisible} />
+      )}
       <HomeButton
         visible={hoverButtonsVisible}
         onEnter={() => setGroupHovered(true)}
@@ -621,8 +688,14 @@ export function HudApp() {
         type="button"
         onClick={onPillClick}
         onMouseDown={onMouseDown}
-        onMouseEnter={() => setGroupHovered(true)}
-        onMouseLeave={() => setGroupHovered(false)}
+        onMouseEnter={() => {
+          setGroupHovered(true);
+          setPillTipOpen(true);
+        }}
+        onMouseLeave={() => {
+          setGroupHovered(false);
+          setPillTipOpen(false);
+        }}
         data-hud-interactive="true"
         data-testid="hud-pill"
         data-hud-visual={visual}
@@ -678,7 +751,7 @@ export function HudApp() {
           // "Right ⌥") stay tight. Other visual states use fixed widths.
           width:
             visual === 'hoverIdle'
-              ? hoverIdleWidth('Capture Notes', meetingHotkeyLabel ?? '')
+              ? hoverIdleWidth('Capture Notes')
               : pillWidth(visual),
           height: pillHeight(visual),
         }}
@@ -695,7 +768,7 @@ export function HudApp() {
           // unmounts/remounts when leaving/entering hoverIdle), so it re-fires
           // cleanly on every hover.
           <span
-            className="flex flex-1 items-center gap-1.5"
+            className="flex items-center justify-center gap-1.5"
             style={{
               opacity: 0,
               animation: 'hud-hover-content-in 0.15s ease-out 0.15s forwards',
@@ -703,14 +776,12 @@ export function HudApp() {
           >
             <style>{HOVER_CONTENT_KEYFRAMES}</style>
             <CaptureNotesBars className="text-white/85" />
+            {/* Hotkey now lives in the floating tooltip above the pill, not an
+                inline chip — keeps the pill tight and avoids the long-binding
+                wrap. The pill's `justify-center` centers this icon + label. */}
             <span className="whitespace-nowrap text-[11px] font-medium tracking-wide text-white/85">
               Capture Notes
             </span>
-            {meetingHotkeyLabel && (
-              <span className="ml-auto shrink-0 rounded-md border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] font-medium leading-none text-white/75">
-                {meetingHotkeyLabel}
-              </span>
-            )}
           </span>
         )}
         {visual === 'busy' && (
@@ -839,8 +910,15 @@ export function HudApp() {
         getDragMoved={() => dragMoved.current}
         clearDragMoved={() => { dragMoved.current = false; }}
         canStart={recording === 'idle' && txState.kind === 'idle'}
-        onEnter={() => setGroupHovered(true)}
-        onLeave={() => setGroupHovered(false)}
+        tooltipVisible={dictateTooltipVisible}
+        onEnter={() => {
+          setGroupHovered(true);
+          setDictTipOpen(true);
+        }}
+        onLeave={() => {
+          setGroupHovered(false);
+          setDictTipOpen(false);
+        }}
         className={[
           'absolute top-1/2 -translate-y-1/2',
           edgeAnchor.x === 'right' ? 'right-full mr-2' : 'left-full ml-2',
@@ -856,6 +934,36 @@ export function HudApp() {
 }
 
 /**
+ * Floating hotkey hint — a small dark label that hovers ABOVE its anchor
+ * (the meeting pill or the Dictate button), replacing the old inline hotkey
+ * chips. Positioned `bottom-full` + centered on the anchor; the HUD window has
+ * ~46px of clear space above the pill band, so it never needs a window resize.
+ *
+ * - `whitespace-nowrap`: the hotkey (e.g. "Left ⌘ + Right ⇧ + D") stays on one
+ *   line — this is what kills the wrapping the inline chip suffered.
+ * - `pointer-events-none`: never captures clicks and never affects the click-
+ *   through hit-test, so it can't block the pill underneath it.
+ * - Opacity-only transition so showing/hiding is cheap and the label can't
+ *   trap the cursor.
+ */
+function HudTooltip({ label, visible }: { label: string; visible: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={[
+        'pointer-events-none absolute bottom-full left-1/2 z-10 mb-2 -translate-x-1/2',
+        'whitespace-nowrap rounded-full border border-white/20 bg-black px-2.5 py-1.5',
+        'text-[12px] font-medium leading-none tracking-wide text-white/85',
+        'transition-opacity duration-150',
+        visible ? 'opacity-100' : 'opacity-0',
+      ].join(' ')}
+    >
+      {label}
+    </span>
+  );
+}
+
+/**
  * "Dictate" — the start-only entry point for dictation mode. Renders
  * only while no session is active; clicking it starts a dictation, after
  * which the main pill takes over as the recording HUD (waveform + timer +
@@ -864,6 +972,7 @@ export function HudApp() {
 function DictateButton({
   visible,
   hotkeyLabel,
+  tooltipVisible,
   canStart,
   onEnter,
   onLeave,
@@ -874,8 +983,10 @@ function DictateButton({
   className,
 }: {
   visible: boolean;
-  /** Meeting hotkey label shown as a hint chip; null hides the chip. */
+  /** Dictation hotkey label shown in the floating tooltip; null hides it. */
   hotkeyLabel: string | null;
+  /** Whether the dictation hotkey tooltip should be shown (hover-driven). */
+  tooltipVisible: boolean;
   canStart: boolean;
   onEnter: () => void;
   onLeave: () => void;
@@ -923,15 +1034,14 @@ function DictateButton({
         className ?? '',
       ].join(' ')}
     >
+      {/* Hotkey now lives in the floating tooltip above the button (rendered
+          here so it's positioned relative to this absolutely-placed flank),
+          not an inline chip — fixes the long-binding wrap. */}
+      {hotkeyLabel && <HudTooltip label={hotkeyLabel} visible={tooltipVisible} />}
       <Mic className="h-3.5 w-3.5" />
-      <span className="text-[11px] font-medium tracking-wide">
+      <span className="whitespace-nowrap text-[11px] font-medium tracking-wide">
         Dictate
       </span>
-      {hotkeyLabel && (
-        <span className="ml-0.5 rounded bg-white/15 px-1 py-px font-mono text-[9px] leading-none tracking-wide text-white/70">
-          {hotkeyLabel}
-        </span>
-      )}
     </button>
   );
 }
@@ -1074,17 +1184,13 @@ function pillWidth(v: PillVisual): number {
  * (~18px). The label itself is estimated at ~6.5px per char (the chip uses
  * a tabular-ish 10px font).
  */
-function hoverIdleWidth(actionLabel: string, hotkeyLabel: string): number {
-  // Width must fit: icon + the action word ("Capture Notes") + the hotkey chip.
-  // Both variable-length strings are measured here so the pill never wraps or
-  // clips, regardless of the label. The previous version baked in a fixed
-  // allowance sized for "Dictate" and broke for longer words.
-  const FIXED = 24 + 14 + 6 + 18; // icon + gaps + chip padding + pill padding
+function hoverIdleWidth(actionLabel: string): number {
+  // Width must fit: icon + the action word ("Capture Notes"). The hotkey is no
+  // longer an inline chip (it lives in the floating tooltip above the pill), so
+  // only the label drives the width now.
+  const FIXED = 24 + 14 + 6; // pill padding + icon + gap
   const PER_CHAR = 6.5;
-  return Math.max(
-    140,
-    Math.round(FIXED + (actionLabel.length + hotkeyLabel.length) * PER_CHAR),
-  );
+  return Math.max(140, Math.round(FIXED + actionLabel.length * PER_CHAR));
 }
 
 function pillHeight(v: PillVisual): number {
