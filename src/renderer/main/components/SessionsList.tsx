@@ -270,7 +270,9 @@ function SessionRow({
       }}
       aria-label={`Open ${session.title ?? `untitled ${session.mode}`}`}
       className={cn(
-        'group relative flex cursor-pointer items-center gap-3 p-4 transition-colors',
+        // items-start so the icon tile top-aligns with the title (Figma), not
+        // centered across the full card height (title + actions + meta rows).
+        'group relative flex cursor-pointer items-start gap-3 p-4 transition-colors',
         'hover:border-primary/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
       )}
     >
